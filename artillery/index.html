@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>포탄 언덕</title>
+<style>
+html,body{margin:0;height:100%;background:#0f1424;color:#e8ecf4;font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+#wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100%;gap:8px}
+canvas{max-width:100vw;max-height:88vh;border-radius:8px;box-shadow:0 8px 30px #0008}
+#help{font-size:13px;opacity:.7}
+a{color:#9cc7ff}
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="c" width="960" height="540"></canvas>
+<div id="help">←→ 이동 · ↑↓ 각도 · 스페이스를 누르고 있다가 떼면 발사 · 1/2/3 무기 · Esc 메뉴 · <a href="../">목록</a></div>
+</div>
+<script>
+'use strict';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 960, H = 540, WATER = H - 16, G = 0.12, POW_K = 0.115, WIND_K = 0.0016;
+const terr = document.createElement('canvas'); terr.width = W; terr.height = H;
+const tctx = terr.getContext('2d');
+const solid = new Uint8Array(W * H);
+const WEAPONS = [
+  { name: '기본탄', r: 28, dmg: 40, n: 1, col: '#ffd34d' },
+  { name: '삼연탄', r: 18, dmg: 17, n: 3, col: '#7fd1ff' },
+  { name: '굴착탄', r: 60, dmg: 20, n: 1, col: '#ff8a5c' },
+];
+const keys = {};
+let state = 'menu', vsAI = true, tanks = [], turn = 0, wind = 0;
+let shells = [], booms = [], parts = [], pops = [], power = 0, charging = false;
+let result = '', ai = null, settle = 0, tick = 0;
+const clouds = Array.from({ length: 6 }, () => ({ x: Math.random() * W, y: 30 + Math.random() * 120, s: 0.6 + Math.random() * 0.8 }));
+
+const isSolid = (x, y) => {
+  x |= 0; y |= 0;
+  if (x < 0 || x >= W || y < 0) return false;
+  if (y >= H) return true;
+  return solid[y * W + x] === 1;
+};
+
+function genTerrain() {
+  const h = new Float32Array(W), waves = [];
+  for (let i = 0; i < 4; i++) waves.push([0.003 + Math.random() * 0.006 * (i + 1), Math.random() * 6.28, 55 / (i + 1) + Math.random() * 25]);
+  for (let x = 0; x < W; x++) {
+    let y = H * 0.62;
+    for (const [f, p, a] of waves) y += Math.sin(x * f + p) * a;
+    h[x] = Math.max(H * 0.3, Math.min(H - 70, y));
+  }
+  solid.fill(0);
+  for (let x = 0; x < W; x++) for (let y = h[x] | 0; y < H; y++) solid[y * W + x] = 1;
+  tctx.clearRect(0, 0, W, H);
+  const g = tctx.createLinearGradient(0, H * 0.3, 0, H);
+  g.addColorStop(0, '#8a6a45'); g.addColorStop(1, '#3a2617');
+  tctx.fillStyle = g;
+  tctx.beginPath(); tctx.moveTo(0, H);
+  for (let x = 0; x < W; x++) tctx.lineTo(x, h[x]);
+  tctx.lineTo(W, H); tctx.closePath(); tctx.fill();
+  tctx.strokeStyle = '#6fbf4f'; tctx.lineWidth = 8;
+  tctx.beginPath();
+  for (let x = 0; x < W; x++) tctx.lineTo(x, h[x] + 4);
+  tctx.stroke();
+}
+
+function crater(cx, cy, r) {
+  tctx.save(); tctx.globalCompositeOperation = 'destination-out';
+  tctx.beginPath(); tctx.arc(cx, cy, r, 0, Math.PI * 2); tctx.fill(); tctx.restore();
+  const r2 = r * r;
+  for (let y = Math.max(0, (cy - r) | 0); y < Math.min(H, cy + r + 1); y++)
+    for (let x = Math.max(0, (cx - r) | 0); x < Math.min(W, cx + r + 1); x++) {
+      const dx = x - cx, dy = y - cy;
+      if (dx * dx + dy * dy <= r2) solid[y * W + x] = 0;
+    }
+}
+
+function groundY(x) { for (let y = 0; y < H; y++) if (isSolid(x, y)) return y; return H; }
+
+function newGame(ai2) {
+  vsAI = ai2; genTerrain();
+  const xs = [110 + Math.random() * 120, W - 110 - Math.random() * 120];
+  tanks = [0, 1].map(i => ({
+    name: i === 0 ? '1P' : (ai2 ? 'CPU' : '2P'), col: i ? '#ff6b6b' : '#4dabf7',
+    x: xs[i], y: groundY(xs[i]) - 1, vy: 0, hp: 100, face: i ? -1 : 1, angle: 45,
+    weapon: 0, fuel: 100, ai: ai2 && i === 1, alive: true, lastPow: null,
+  }));
+  shells = []; booms = []; parts = []; pops = [];
+  turn = Math.random() < 0.5 ? 0 : 1;
+  startTurn();
+}
+
+function startTurn() {
+  wind = Math.round((Math.random() * 2 - 1) * 10);
+  const t = tanks[turn];
+  t.fuel = 100; power = 0; charging = false;
+  ai = t.ai ? { wait: 45, plan: null } : null;
+  state = 'aim';
+}
+
+function endTurn() {
+  const alive = tanks.filter(t => t.alive);
+  if (alive.length <= 1) {
+    state = 'over';
+    result = alive.length ? `${alive[0].name} 승리!` : '무승부';
+    sfxWin();
+    return;
+  }
+  turn = (turn + 1) % tanks.length;
+  startTurn();
+}
+
+function hurt(t, d) {
+  if (!t.alive || d <= 0) return;
+  t.hp = Math.max(0, t.hp - d);
+  pops.push({ x: t.x, y: t.y - 30, s: `-${d}`, life: 60 });
+  if (t.hp <= 0) kill(t);
+}
+
+function kill(t) {
+  t.alive = false;
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * 6.28, s = Math.random() * 5 + 1;
+    parts.push({ x: t.x, y: t.y - 6, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 2, life: 50, col: i % 2 ? t.col : '#333' });
+  }
+  sfxBoom(50);
+}
+
+function fallTank(t) {
+  if (!t.alive) return;
+  if (isSolid(t.x, t.y + 1)) {
+    if (t.vy > 7) hurt(t, Math.round((t.vy - 7) * 6));
+    t.vy = 0; return;
+  }
+  t.vy = Math.min(t.vy + 0.35, 12);
+  for (let i = 0; i < Math.ceil(t.vy); i++) { if (isSolid(t.x, t.y + 1)) break; t.y++; }
+  if (t.y >= WATER) { t.hp = 0; kill(t); }
+}
+
+function moveTank(t, dir) {
+  t.face = dir;
+  if (t.fuel <= 0) return;
+  const nx = t.x + dir * 0.9;
+  if (nx < 8 || nx > W - 8) return;
+  let ny = t.y;
+  while (isSolid(nx, ny) && t.y - ny < 6) ny--;
+  if (isSolid(nx, ny)) return;
+  t.x = nx; t.y = ny; t.fuel -= 0.45;
+}
+
+function muzzle(t) {
+  const a = t.angle * Math.PI / 180;
+  return { x: t.x + Math.cos(a) * 18 * t.face, y: t.y - 12 - Math.sin(a) * 18 };
+}
+
+function makeShell(t, pow, da, w) {
+  const a = (t.angle + da) * Math.PI / 180, v = pow * POW_K, o = muzzle(t);
+  return { x: o.x, y: o.y, vx: Math.cos(a) * v * t.face, vy: -Math.sin(a) * v, w, owner: t, age: 0, trail: [], dead: false };
+}
+
+function fire(t, pow) {
+  charging = false; t.lastPow = pow;
+  const w = WEAPONS[t.weapon];
+  shells = (w.n > 1 ? [-5, 0, 5] : [0]).map(da => makeShell(t, pow, da, w));
+  state = 'fly'; sfxShot();
+}
+
+// real=false 는 AI 시뮬레이션: 지형·탱크를 건드리지 않고 착탄 위치만 계산
+function stepShell(s, real) {
+  for (let i = 0; i < 4; i++) {
+    s.vx += wind * WIND_K / 4; s.vy += G / 4;
+    s.x += s.vx / 4; s.y += s.vy / 4;
+    if (s.x < -300 || s.x > W + 300) { s.dead = true; s.out = true; return; }
+    let hit = isSolid(s.x, s.y);
+    if (!hit) for (const t of tanks) {
+      if (t.alive && (t !== s.owner || s.age > 20) && Math.hypot(t.x - s.x, t.y - 7 - s.y) < 12) { hit = true; break; }
+    }
+    if (hit) { s.dead = true; if (real) explode(s.x, s.y, s.w); return; }
+  }
+  s.age++;
+  if (real) { s.trail.push([s.x, s.y]); if (s.trail.length > 18) s.trail.shift(); }
+}
+
+function explode(x, y, w) {
+  crater(x, y, w.r);
+  booms.push({ x, y, r: w.r, t: 0, max: 22 });
+  for (let i = 0; i < 24; i++) {
+    const a = Math.random() * 6.28, s = Math.random() * 4 + 1;
+    parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 2, life: 30 + Math.random() * 20, col: Math.random() < 0.5 ? w.col : '#8a6a45' });
+  }
+  for (const t of tanks) {
+    if (!t.alive) continue;
+    const d = Math.hypot(t.x - x, t.y - 7 - y), R = w.r + 14;
+    if (d < R) hurt(t, Math.round(w.dmg * (1 - 0.6 * d / R)));
+  }
+  sfxBoom(w.r);
+}
+
+function simulate(t, pow) {
+  const s = makeShell(t, pow, 0, WEAPONS[0]);
+  for (let i = 0; i < 1500 && !s.dead; i++) stepShell(s, false);
+  return s;
+}
+
+function planShot(t) {
+  const tg = tanks.find(o => o !== t && o.alive);
+  const face = tg.x < t.x ? -1 : 1, save = [t.face, t.angle];
+  t.face = face;
+  let best = null;
+  for (let a = 15; a <= 80; a += 3) for (let p = 25; p <= 100; p += 3) {
+    t.angle = a;
+    const r = simulate(t, p);
+    const e = Math.hypot(r.x - tg.x, r.y - tg.y + 7) + (r.out ? 400 : 0);
+    if (!best || e < best.e) best = { e, angle: a, power: p };
+  }
+  [t.face, t.angle] = save;
+  const weapon = best.e < 40 && Math.random() < 0.25 ? 2 : (Math.random() < 0.3 ? 1 : 0);
+  return {
+    face, weapon,
+    angle: Math.max(0, Math.min(90, best.angle + (Math.random() - 0.5) * 4)),
+    power: Math.max(10, Math.min(100, best.power + (Math.random() - 0.5) * 6)),
+  };
+}
+
+function aiStep(t) {
+  if (ai.wait > 0) { ai.wait--; return; }
+  if (!ai.plan) ai.plan = planShot(t);
+  const p = ai.plan;
+  if (t.face !== p.face) { t.face = p.face; return; }
+  if (Math.abs(t.angle - p.angle) > 0.6) { t.angle += Math.sign(p.angle - t.angle) * 0.6; return; }
+  t.angle = p.angle;
+  if (!charging) { charging = true; power = 0; t.weapon = p.weapon; return; }
+  power = Math.min(100, power + 1.1);
+  if (power >= p.power) fire(t, p.power);
+}
+
+function humanStep(t) {
+  if (charging) { power = Math.min(100, power + 1.1); return; }
+  if (keys.ArrowLeft) moveTank(t, -1); else if (keys.ArrowRight) moveTank(t, 1);
+  if (keys.ArrowUp) t.angle = Math.min(90, t.angle + 0.6);
+  if (keys.ArrowDown) t.angle = Math.max(0, t.angle - 0.6);
+}
+
+function update() {
+  tick++;
+  for (const c of clouds) {
+    c.x += wind * 0.04 + 0.05;
+    if (c.x > W + 80) c.x = -80; if (c.x < -80) c.x = W + 80;
+  }
+  for (const t of tanks) fallTank(t);
+  parts = parts.filter(p => (p.x += p.vx, p.y += p.vy, p.vy += 0.15, --p.life > 0));
+  pops = pops.filter(p => (p.y -= 0.5, --p.life > 0));
+  booms = booms.filter(b => ++b.t < b.max);
+  if (state === 'aim') {
+    const t = tanks[turn];
+    if (t.ai) aiStep(t); else humanStep(t);
+  } else if (state === 'fly') {
+    for (const s of shells) stepShell(s, true);
+    shells = shells.filter(s => !s.dead);
+    if (!shells.length) { state = 'settle'; settle = 50; }
+  } else if (state === 'settle') {
+    if (tanks.some(t => t.alive && t.vy !== 0)) return;
+    if (--settle <= 0) endTurn();
+  }
+}
+
+// ---- 사운드 (WebAudio 합성) ----
+let ac = null;
+function audio() { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); return ac; }
+function tone(f1, f2, dur, type = 'square', vol = 0.12) {
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime;
+  o.type = type; o.frequency.setValueAtTime(f1, t0); o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  o.connect(g).connect(ac.destination); o.start(t0); o.stop(t0 + dur);
+}
+function noise(dur, vol, freq) {
+  if (!ac) return;
+  const n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = b; f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = vol;
+  s.connect(f).connect(g).connect(ac.destination); s.start();
+}
+const sfxShot = () => { tone(420, 90, 0.25, 'sawtooth', 0.1); noise(0.15, 0.25, 2000); };
+const sfxBoom = r => noise(0.4 + r / 100, 0.6, 300 + r * 8);
+const sfxWin = () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, f, 0.18, 'triangle', 0.15), i * 130));
+
+// ---- 그리기 ----
+function drawTank(t, active) {
+  const a = t.angle * Math.PI / 180;
+  ctx.save(); ctx.translate(t.x, t.y);
+  ctx.strokeStyle = '#1f2430'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(Math.cos(a) * 18 * t.face, -12 - Math.sin(a) * 18); ctx.stroke();
+  ctx.fillStyle = t.col;
+  ctx.beginPath(); ctx.arc(0, -11, 7, Math.PI, 0); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(-13, -11, 26, 9, 4); ctx.fill();
+  ctx.fillStyle = '#2b2f3a';
+  ctx.beginPath(); ctx.roundRect(-14, -4, 28, 5, 2.5); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#0008'; ctx.fillRect(t.x - 17, t.y - 34, 34, 5);
+  ctx.fillStyle = t.hp > 50 ? '#69db7c' : t.hp > 25 ? '#ffd43b' : '#ff6b6b';
+  ctx.fillRect(t.x - 17, t.y - 34, 34 * t.hp / 100, 5);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(t.name, t.x, t.y - 38);
+  if (active) {
+    const by = t.y - 56 + Math.sin(tick * 0.15) * 3;
+    ctx.fillStyle = '#ffe066';
+    ctx.beginPath(); ctx.moveTo(t.x - 6, by); ctx.lineTo(t.x + 6, by); ctx.lineTo(t.x, by + 8); ctx.fill();
+    if (state === 'aim' && !t.ai) {
+      const o = muzzle(t);
+      ctx.setLineDash([4, 6]); ctx.strokeStyle = '#ffffff88'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(o.x + Math.cos(a) * 50 * t.face, o.y - Math.sin(a) * 50); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+}
+
+function drawHUD() {
+  const t = tanks[turn];
+  ctx.textAlign = 'left'; ctx.font = 'bold 16px sans-serif';
+  ctx.fillStyle = '#0007'; ctx.beginPath(); ctx.roundRect(10, 10, 300, 58, 8); ctx.fill();
+  ctx.fillStyle = t.col; ctx.fillText(`${t.name} 차례`, 22, 32);
+  ctx.font = '13px sans-serif';
+  WEAPONS.forEach((w, i) => {
+    ctx.fillStyle = i === t.weapon ? w.col : '#ffffff80';
+    ctx.fillText(`${i + 1} ${w.name}`, 22 + i * 92, 56);
+  });
+  // 바람
+  ctx.fillStyle = '#0007'; ctx.beginPath(); ctx.roundRect(W / 2 - 90, 10, 180, 40, 8); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = '12px sans-serif';
+  ctx.fillText(wind === 0 ? '바람 없음' : `바람 ${wind > 0 ? '→' : '←'} ${Math.abs(wind)}`, W / 2, 26);
+  ctx.fillStyle = '#ffffff30'; ctx.fillRect(W / 2 - 70, 34, 140, 6);
+  ctx.fillStyle = '#74c0fc';
+  ctx.fillRect(wind < 0 ? W / 2 + wind * 7 : W / 2, 34, Math.abs(wind) * 7, 6);
+  // 파워·연료·각도
+  const bx = W / 2 - 160, by = H - 46;
+  ctx.fillStyle = '#0008'; ctx.beginPath(); ctx.roundRect(bx - 10, by - 10, 340, 40, 8); ctx.fill();
+  ctx.fillStyle = '#ffffff25'; ctx.fillRect(bx, by, 320, 10);
+  const pg = ctx.createLinearGradient(bx, 0, bx + 320, 0); pg.addColorStop(0, '#ffd43b'); pg.addColorStop(1, '#ff6b6b');
+  ctx.fillStyle = pg; ctx.fillRect(bx, by, 3.2 * power, 10);
+  if (t.lastPow != null) { ctx.fillStyle = '#fff'; ctx.fillRect(bx + 3.2 * t.lastPow - 1, by - 3, 2, 16); }
+  ctx.fillStyle = '#ffffff25'; ctx.fillRect(bx, by + 15, 200, 5);
+  ctx.fillStyle = '#69db7c'; ctx.fillRect(bx, by + 15, 2 * t.fuel, 5);
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'right'; ctx.font = '12px sans-serif';
+  ctx.fillText(`각도 ${Math.round(t.angle)}°  파워 ${Math.round(power)}`, bx + 320, by + 21);
+}
+
+function overlay(title, lines, buttons) {
+  ctx.fillStyle = '#0b1020cc'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.fillStyle = '#ffe066'; ctx.font = 'bold 54px sans-serif';
+  ctx.fillText(title, W / 2, H / 2 - 70);
+  ctx.fillStyle = '#e8ecf4'; ctx.font = '16px sans-serif';
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, H / 2 - 28 + i * 24));
+  for (const b of buttons) {
+    ctx.fillStyle = '#2b3a67'; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 10); ctx.fill();
+    ctx.strokeStyle = '#9cc7ff'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 6);
+  }
+}
+const MENU_BTNS = [
+  { x: W / 2 - 230, y: H / 2 + 40, w: 210, h: 52, label: '1  혼자 하기 (vs CPU)', act: () => newGame(true) },
+  { x: W / 2 + 20, y: H / 2 + 40, w: 210, h: 52, label: '2  둘이 하기', act: () => newGame(false) },
+];
+const OVER_BTNS = [
+  { x: W / 2 - 230, y: H / 2 + 40, w: 210, h: 52, label: 'Enter  다시 하기', act: () => newGame(vsAI) },
+  { x: W / 2 + 20, y: H / 2 + 40, w: 210, h: 52, label: 'Esc  메뉴', act: () => { state = 'menu'; } },
+];
+
+function draw() {
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#1d2b53'); sky.addColorStop(1, '#8fb0d9');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#ffffff70';
+  for (const c of clouds) {
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, 40 * c.s, 14 * c.s, 0, 0, 7);
+    ctx.ellipse(c.x + 22 * c.s, c.y - 8 * c.s, 24 * c.s, 14 * c.s, 0, 0, 7);
+    ctx.fill();
+  }
+  ctx.drawImage(terr, 0, 0);
+  ctx.fillStyle = '#2f6fb3';
+  ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x = 0; x <= W; x += 16) ctx.lineTo(x, WATER + Math.sin(x * 0.05 + tick * 0.05) * 3);
+  ctx.lineTo(W, H); ctx.fill();
+  tanks.forEach((t, i) => t.alive && drawTank(t, i === turn && state !== 'over'));
+  for (const s of shells) {
+    ctx.strokeStyle = s.w.col + '88'; ctx.lineWidth = 2;
+    ctx.beginPath(); s.trail.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+    ctx.fillStyle = s.w.col; ctx.beginPath(); ctx.arc(s.x, Math.max(6, s.y), 4, 0, 7); ctx.fill();
+  }
+  for (const b of booms) {
+    const k = b.t / b.max;
+    ctx.fillStyle = `rgba(255,${180 - 120 * k | 0},60,${1 - k})`;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r * (0.4 + 0.8 * k), 0, 7); ctx.fill();
+  }
+  for (const p of parts) { ctx.fillStyle = p.col; ctx.fillRect(p.x - 2, p.y - 2, 4, 4); }
+  ctx.textAlign = 'center'; ctx.font = 'bold 18px sans-serif';
+  for (const p of pops) { ctx.fillStyle = `rgba(255,120,120,${Math.min(1, p.life / 30)})`; ctx.fillText(p.s, p.x, p.y); }
+  if (state === 'menu') overlay('포탄 언덕', ['각도와 힘, 그리고 바람을 읽어 상대 탱크를 맞히세요'], MENU_BTNS);
+  else {
+    drawHUD();
+    if (state === 'over') overlay(result, [], OVER_BTNS);
+  }
+}
+
+addEventListener('keydown', e => {
+  audio();
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
+  keys[e.code] = true;
+  if (state === 'menu') {
+    if (e.code === 'Digit1') newGame(true);
+    if (e.code === 'Digit2') newGame(false);
+    return;
+  }
+  if (e.code === 'Escape') { state = 'menu'; return; }
+  if (state === 'over') { if (e.code === 'Enter') newGame(vsAI); return; }
+  const t = tanks[turn];
+  if (state !== 'aim' || t.ai) return;
+  if (e.code === 'Space' && !charging && !e.repeat) { charging = true; power = 0; }
+  if (!charging && /^Digit[123]$/.test(e.code)) t.weapon = +e.code.slice(5) - 1;
+});
+addEventListener('keyup', e => {
+  keys[e.code] = false;
+  if (e.code === 'Space' && charging && state === 'aim' && !tanks[turn].ai) fire(tanks[turn], power);
+});
+cv.addEventListener('click', e => {
+  audio();
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  const btns = state === 'menu' ? MENU_BTNS : state === 'over' ? OVER_BTNS : [];
+  for (const b of btns) if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { b.act(); break; }
+});
+
+genTerrain();
+let last = performance.now(), acc = 0;
+function loop(now) {
+  acc += Math.min(100, now - last); last = now;
+  while (acc >= 1000 / 60) { update(); acc -= 1000 / 60; }
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

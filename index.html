@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>캐주얼 웹게임</title>
+<style>
+html,body{margin:0;min-height:100%;background:#0f1424;color:#e8ecf4;font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+main{max-width:720px;margin:0 auto;padding:56px 20px}
+h1{font-size:28px;margin:0 0 28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+a.card{display:block;padding:22px;border-radius:14px;background:#1a2340;color:inherit;text-decoration:none;border:1px solid #2b3a67;transition:transform .15s,border-color .15s}
+a.card:hover{transform:translateY(-3px);border-color:#9cc7ff}
+.card h2{margin:0 0 8px;font-size:20px}
+.card p{margin:0;font-size:14px;line-height:1.6;opacity:.8}
+</style>
+</head>
+<body>
+<main>
+<h1>캐주얼 웹게임</h1>
+<div class="grid">
+<a class="card" href="artillery/"><h2>포탄 언덕</h2><p>턴제 포격 대전. 각도·힘·바람을 읽어 상대 탱크를 맞힌다. CPU 대전 또는 한 PC 2인.</p></a>
+<a class="card" href="bomb-maze/"><h2>풍선 미로</h2><p>물풍선 미로 대전. 상자를 부수고 아이템을 모아 봇 3명보다 오래 살아남는다.</p></a>
+</div>
+</main>
+</body>
+</html>
