@@ -48,12 +48,16 @@ input[type=range]{accent-color:#c8553d;width:160px}
 .tank .tag{position:absolute;top:-12px;right:-6px;font-family:Gaegu,sans-serif;font-weight:700;font-size:16px;background:#fbf6ea;border:2px solid #4a3b2c;border-radius:8px;padding:0 6px}
 .who{font-family:Gaegu,sans-serif;font-weight:700;font-size:26px;text-align:center;margin:0 0 6px}
 .score{font-family:Gaegu,sans-serif;font-weight:700;font-size:28px;text-align:center;margin:4px 0 16px}
+.items{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.item{border:2px solid #4a3b2c;border-radius:10px 7px 12px 8px;padding:4px 8px;cursor:pointer;background:#fbf6ea;font-size:12px;user-select:none}
+.item b{font-family:Gaegu,sans-serif;font-size:18px;margin-right:4px}
+.item.on{background:#f2d58a}
 </style>
 </head>
 <body>
 <div id="wrap">
 <div id="stage">
-<canvas id="c" width="960" height="660"></canvas>
+<canvas id="c" width="960" height="680"></canvas>
 
 <div id="menu" class="ov on"><div class="card">
   <div class="title">포탄 언덕</div>
@@ -71,6 +75,7 @@ input[type=range]{accent-color:#c8553d;width:160px}
   <div class="row"><label>판 승부</label><div class="seg" data-key="rounds"><span data-v="1">1판</span><span data-v="3">3판 2선승</span><span data-v="5">5판 3선승</span></div></div>
   <div class="row"><label>시작 체력</label><div class="seg" data-key="hp"><span data-v="60">60</span><span data-v="100">100</span><span data-v="150">150</span><span data-v="200">200</span></div></div>
   <div class="row"><label>바람</label><div class="seg" data-key="wind"><span data-v="off">끄기</span><span data-v="weak">약하게</span><span data-v="strong">강하게</span></div></div>
+  <div class="row"><label>기후(증폭벽·회오리)</label><div class="seg" data-key="weather"><span data-v="off">끄기</span><span data-v="on">켜기</span></div></div>
   <div class="row"><label>턴 제한시간</label><div class="seg" data-key="timer"><span data-v="0">없음</span><span data-v="20">20초</span><span data-v="40">40초</span></div></div>
   <div class="row"><label>맵</label><div class="seg" data-key="map" id="mapSeg"></div></div>
   <div class="row"><label>효과음 <span id="volv"></span></label><input id="vol" type="range" min="0" max="100"></div>
@@ -80,7 +85,9 @@ input[type=range]{accent-color:#c8553d;width:160px}
 <div id="select" class="ov"><div class="card">
   <div class="who" id="who">1P 탱크를 고르세요</div>
   <div class="tanks" id="tanks"></div>
-  <div class="foot"><div class="btn ghost" data-act="back">뒤로</div><div class="btn" id="go" data-act="go" disabled>시작!</div></div>
+  <div class="who" style="font-size:20px;margin-top:10px" id="itemWho">아이템 4개 (<span id="itemCnt">0</span>/4)</div>
+  <div class="items" id="items"></div>
+  <div class="foot"><div class="btn ghost" data-act="back">뒤로</div><div class="btn" id="go" data-act="go" disabled>다음</div></div>
 </div></div>
 
 <div id="result" class="ov"><div class="card" style="min-width:360px">
@@ -89,28 +96,40 @@ input[type=range]{accent-color:#c8553d;width:160px}
   <div class="btns"><div class="btn" data-act="again">다시 하기</div><div class="btn ghost" data-act="back">메뉴로</div></div>
 </div></div>
 </div>
-<div id="help">←→ 이동 · ↑↓ 각도 · 스페이스 누르고 있다 떼면 발사 · 1/2/3 탄 선택(3은 판마다 한 번) · Esc 메뉴 · <a href="../">목록</a></div>
+<div id="help">←→ 이동 · ↑↓ 각도 · 스페이스 누르고 있다 떼면 발사 · 1/2/3 탄(3은 판마다 한 번) · Q W E R 아이템 · [ ] 파워 목표 표시 · Esc 메뉴 · <a href="../">목록</a></div>
 </div>
 <script>
 'use strict';
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
-const VW = 960, VH = 540, HUD = 120, WW = 1600, WH = 540, WATER = WH - 14;
+const VW = 960, VH = 540, HUD = 140, WW = 1600, WH = 540, WATER = WH - 14;
 const G = 0.12, POW_K = 0.125, WIND_K = 0.0016;
 const INK = '#4a3b2c', PAPER = '#fbf6ea', FONT = 'Gaegu, Pretendard, sans-serif';
 const PCOL = ['#6f9fd8', '#e07a6a'];
 
+// delay: 한 차례를 쓸 때마다 쌓이는 값. 누적이 낮은 쪽이 다음 차례를 가진다. cost: 그 탄을 쏠 때 더 쌓이는 값
 const TANKS = [
-  { id: 'rocky', name: '돌멩이', desc: '튼튼하고 무난함', hp: 1.1, amin: 15, amax: 70, fuel: 100, acc: '#8a7f73',
-    w: [{ name: '돌탄', r: 28, dmg: 38 }, { name: '자갈 세 발', r: 16, dmg: 16, n: 3, spread: 5 }, { name: '큰 바위', r: 46, dmg: 60, g: 1.15, sp: 1 }] },
-  { id: 'moley', name: '두더지', desc: '땅을 파고드는 굴착', hp: 1.0, amin: 20, amax: 80, fuel: 125, acc: '#a0703f',
-    w: [{ name: '드릴탄', r: 24, dmg: 32, drill: 70 }, { name: '굴착탄', r: 60, dmg: 18 }, { name: '땅울림', r: 28, dmg: 24, cluster: 6, sp: 1 }] },
-  { id: 'zippy', name: '찌릿이', desc: '가볍고 빠른 번개', hp: 0.9, amin: 5, amax: 60, fuel: 110, acc: '#e9c15a',
-    w: [{ name: '번개탄', r: 22, dmg: 34, g: 0.7 }, { name: '갈래번개', r: 18, dmg: 18, split: 3 }, { name: '낙뢰', r: 40, dmg: 58, sky: 1, sp: 1 }] },
-  { id: 'splashy', name: '퐁당이', desc: '통통 튕기는 물방울', hp: 1.0, amin: 20, amax: 85, fuel: 100, acc: '#6fb0d6',
-    w: [{ name: '통통탄', r: 24, dmg: 30, bounce: 2 }, { name: '물방울 다발', r: 16, dmg: 14, cluster: 4 }, { name: '대왕 물폭탄', r: 72, dmg: 44, sp: 1 }] },
-  { id: 'sparky', name: '불씨', desc: '상대를 따라가는 불꽃', hp: 0.95, amin: 10, amax: 75, fuel: 100, acc: '#e07a4a',
-    w: [{ name: '불씨탄', r: 22, dmg: 30, homing: 1 }, { name: '불꽃놀이', r: 14, dmg: 13, n: 5, spread: 4 }, { name: '별똥별', r: 34, dmg: 32, meteor: 3, sp: 1 }] },
+  { id: 'rocky', name: '돌멩이', desc: '방어가 단단하고 지뢰를 묻음', hp: 1.0, def: 0.25, amin: 15, amax: 70, fuel: 90, delay: 640, acc: '#8a7f73',
+    w: [{ name: '돌탄', r: 28, dmg: 38 }, { name: '지뢰탄', r: 14, dmg: 8, mine: 1, cost: 60 }, { name: '큰 바위', r: 46, dmg: 60, g: 1.15, sp: 1, cost: 120 }] },
+  { id: 'moley', name: '두더지', desc: '체력이 높고 깊게 팜', hp: 1.25, def: 0.1, amin: 20, amax: 80, fuel: 120, delay: 650, acc: '#a0703f',
+    w: [{ name: '드릴탄', r: 24, dmg: 32, drill: 70 }, { name: '굴착탄', r: 62, dmg: 16, cost: 40 }, { name: '땅울림', r: 28, dmg: 24, cluster: 6, sp: 1, cost: 120 }] },
+  { id: 'zippy', name: '찌릿이', desc: '차례가 빨리 오고 감전으로 발을 묶음', hp: 0.9, def: 0, amin: 5, amax: 60, fuel: 110, delay: 600, acc: '#e9c15a',
+    w: [{ name: '번개탄', r: 22, dmg: 32, g: 0.7 }, { name: '감전탄', r: 22, dmg: 18, lock: 2, cost: 60 }, { name: '낙뢰', r: 40, dmg: 58, sky: 1, sp: 1, cost: 120 }] },
+  { id: 'splashy', name: '퐁당이', desc: '튕기는 탄과 독 물방울', hp: 1.0, def: 0.1, amin: 20, amax: 85, fuel: 100, delay: 620, acc: '#6fb0d6',
+    w: [{ name: '통통탄', r: 24, dmg: 30, bounce: 2 }, { name: '독물방울', r: 20, dmg: 12, poison: [3, 9], cost: 60 }, { name: '대왕 물폭탄', r: 72, dmg: 44, sp: 1, cost: 120 }] },
+  { id: 'sparky', name: '불씨', desc: '번지는 불길, 체력이 절반 아래면 분노', hp: 0.95, def: 0.05, amin: 10, amax: 75, fuel: 100, delay: 615, acc: '#e07a4a', rage: 1.3,
+    w: [{ name: '불씨탄', r: 22, dmg: 30, homing: 1 }, { name: '화염탄', r: 18, dmg: 14, fire: [80, 3], cost: 60 }, { name: '별똥별', r: 34, dmg: 32, meteor: 3, sp: 1, cost: 120 }] },
 ];
+const ITEMS = [
+  { id: 'heal', name: '회복', icon: '+', desc: '체력 30 회복' },
+  { id: 'shield', name: '보호막', icon: '◎', desc: '다음 피해 절반' },
+  { id: 'double', name: '두 번 쏘기', icon: '×2', desc: '이번 차례 두 번 발사' },
+  { id: 'power', name: '힘 강화', icon: '↑', desc: '이번 탄 피해 +40%' },
+  { id: 'warp', name: '순간이동탄', icon: '↯', desc: '탄이 떨어진 곳으로 이동' },
+  { id: 'wind', name: '바람 뒤집기', icon: '⇄', desc: '바람 방향을 반대로' },
+  { id: 'cure', name: '해독', icon: '✚', desc: '독·감전 풀기' },
+  { id: 'fuel', name: '연료 충전', icon: '≫', desc: '이번 차례 이동 두 배' },
+];
+const ITEM_COST = 40, MOVE_COST = 0.6;
 
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const MAPS = [
@@ -142,7 +161,7 @@ const MAPS = [
 ];
 const DIFF = { easy: { a: 11, p: 15, wait: 70, sp: 0 }, normal: { a: 4, p: 6, wait: 45, sp: 0.25 }, hard: { a: 1.2, p: 2, wait: 30, sp: 0.6 } };
 
-const settings = Object.assign({ diff: 'normal', rounds: '3', hp: '100', wind: 'weak', timer: '20', map: 'random', vol: 70 },
+const settings = Object.assign({ diff: 'normal', rounds: '3', hp: '100', wind: 'weak', weather: 'on', timer: '20', map: 'random', vol: 70 },
   JSON.parse(localStorage.getItem('artillery-settings') || '{}'));
 const saveSettings = () => localStorage.setItem('artillery-settings', JSON.stringify(settings));
 
@@ -319,9 +338,11 @@ const sfx = {
 
 // ---- 게임 상태 ----
 const keys = {};
-let state = 'menu', vsAI = true, picks = [], tanks = [], turn = 0, wind = 0, map = null, round = 1, wins = [0, 0];
-let shells = [], strikes = [], booms = [], parts = [], pops = [], power = 0, charging = false;
-let ai = null, settle = 0, tick = 0, camX = 0, timeLeft = 0, banner = null;
+let state = 'menu', vsAI = true, picks = [], itemPicks = [[], []], tanks = [], turn = 0, wind = 0, map = null, round = 1, wins = [0, 0];
+let shells = [], strikes = [], booms = [], parts = [], pops = [], mines = [], fires = [], power = 0, charging = false;
+let ai = null, settle = 0, tick = 0, camX = 0, timeLeft = 0, banner = null, weather = null, lastActor = -1;
+const MINE_W = { r: 28, dmg: 28 };
+const WEATHER = { amp: '증폭벽', twister: '회오리' };
 
 function newMatch() {
   wins = [0, 0]; round = 1; newRound();
@@ -342,39 +363,74 @@ function newRound() {
     const T = TANKS[picks[i]], x = spawnX(i);
     return { i, type: picks[i], name: i === 0 ? '1P' : (vsAI ? 'CPU' : '2P'), col: PCOL[i], x, y: surfaceY(x) - 1, vy: 0,
       maxHp: Math.round(hp0 * T.hp), hp: Math.round(hp0 * T.hp), face: i ? -1 : 1, angle: Math.round((T.amin + T.amax) / 2),
-      weapon: 0, spUsed: false, fuel: T.fuel, ai: vsAI && i === 1, alive: true, lastPow: null, lastAng: null };
+      weapon: 0, spUsed: false, fuel: T.fuel, fuelMax: T.fuel, ai: vsAI && i === 1, alive: true, lastPow: null, lastAng: null, mark: null,
+      delay: Math.random() * 40 | 0, cost: 0, items: itemPicks[i].map(id => ({ id, used: false })), usedItem: false,
+      shield: false, poison: 0, pdmg: 0, lock: 0, buff: 1, double: false, second: false, warpNext: false };
   });
-  shells = []; strikes = []; booms = []; parts = []; pops = [];
-  turn = round % 2 ? 0 : 1;
-  banner = { text: `${round}판 · ${map.name}`, t: 100 };
-  startTurn();
+  shells = []; strikes = []; booms = []; parts = []; pops = []; mines = []; fires = [];
+  const pool = settings.weather === 'on' ? [null, 'amp', 'twister'] : [null];
+  const kind = pool[Math.random() * pool.length | 0];
+  weather = kind && { kind, x: WW / 2 + (Math.random() - 0.5) * 400, w: kind === 'amp' ? 60 : 80 };
+  banner = { text: `${round}판 · ${map.name}${weather ? ' · ' + WEATHER[weather.kind] : ''}`, t: 100 };
+  lastActor = -1;
+  nextTurn();
 }
-function startTurn() {
+function nextTurn() {
+  const alive = tanks.filter(t => t.alive);
+  alive.sort((a, b) => a.delay - b.delay || (a.i === lastActor) - (b.i === lastActor));
+  beginTurn(alive[0].i);
+}
+function beginTurn(i) {
+  turn = i;
+  const t = tanks[i], T = TANKS[t.type];
   const W = { off: 0, weak: 6, strong: 14 }[settings.wind];
   wind = Math.round((Math.random() * 2 - 1) * W);
-  const t = tanks[turn];
-  t.fuel = TANKS[t.type].fuel; power = 0; charging = false;
+  t.cost = 0; t.usedItem = false; t.buff = 1; t.double = false; t.second = false; t.warpNext = false;
+  t.fuelMax = T.fuel; t.fuel = T.fuel;
+  if (t.poison > 0) {
+    t.poison--; hurt(t, t.pdmg, true);
+    if (!t.alive) { if (!roundOver()) nextTurn(); return; }
+  }
+  if (t.lock > 0) { t.lock--; t.fuel = 0; }
+  startAim(t);
+}
+function startAim(t) {
+  power = 0; charging = false;
   if (t.spUsed && t.weapon === 2) t.weapon = 0;
-  ai = t.ai ? { wait: DIFF[settings.diff].wait, plan: null } : null;
+  ai = t.ai ? { wait: DIFF[settings.diff].wait, plan: null, item: false } : null;
   timeLeft = +settings.timer * 60;
   state = 'aim';
 }
-function endTurn() {
+function roundOver() {
   const alive = tanks.filter(t => t.alive);
-  if (alive.length <= 1) {
-    if (alive.length) wins[alive[0].i]++;
-    const need = Math.ceil(+settings.rounds / 2);
-    const champ = wins.findIndex(w => w >= need);
-    if (champ >= 0) { state = 'over'; sfx.win(); setTimeout(() => showResult(champ), 900); return; }
-    state = 'roundover';
-    banner = { text: alive.length ? `${alive[0].name} 이 판 승리!` : '무승부', t: 130, next: true };
-    return;
-  }
-  turn = (turn + 1) % 2;
-  startTurn();
+  if (alive.length > 1) return false;
+  if (alive.length) wins[alive[0].i]++;
+  const need = Math.ceil(+settings.rounds / 2);
+  const champ = wins.findIndex(w => w >= need);
+  if (champ >= 0) { state = 'over'; sfx.win(); setTimeout(() => showResult(champ), 900); return true; }
+  state = 'roundover';
+  banner = { text: alive.length ? `${alive[0].name} 이 판 승리!` : '무승부', t: 130, next: true };
+  return true;
 }
-function hurt(t, d) {
+function endTurn() {
+  const t = tanks[turn];
+  for (const f of fires) {
+    for (const o of tanks) if (o.alive && Math.abs(o.x - f.x) < f.w / 2 + 10 && Math.abs(o.y - surfaceY(f.x)) < 40) hurt(o, 10);
+    f.x += wind * 2; f.turns--;
+  }
+  fires = fires.filter(f => f.turns > 0);
+  for (const m of mines) m.armed = true;
+  if (roundOver()) return;
+  if (t.alive && t.double && !t.second) { t.second = true; startAim(t); return; }
+  t.delay += Math.round(t.cost);
+  lastActor = turn;
+  nextTurn();
+}
+function hurt(t, d, raw) {
   if (!t.alive || d <= 0) return;
+  if (!raw) { d *= 1 - TANKS[t.type].def; if (t.shield) { d /= 2; t.shield = false; } }
+  d = Math.round(d);
+  if (d <= 0) return;
   t.hp = Math.max(0, t.hp - d);
   pops.push({ x: t.x, y: t.y - 40, s: `-${d}`, life: 70 });
   if (t.hp <= 0) kill(t);
@@ -386,7 +442,7 @@ function kill(t) {
 }
 function fallTank(t) {
   if (!t.alive) return;
-  if (isSolid(t.x, t.y + 1)) { if (t.vy > 7) hurt(t, Math.round((t.vy - 7) * 6)); t.vy = 0; return; }
+  if (isSolid(t.x, t.y + 1)) { if (t.vy > 7) hurt(t, Math.round((t.vy - 7) * 6), true); t.vy = 0; return; }
   t.vy = Math.min(t.vy + 0.35, 12);
   for (let i = 0; i < Math.ceil(t.vy); i++) { if (isSolid(t.x, t.y + 1)) break; t.y++; }
   if (t.y >= WATER) { t.hp = 0; kill(t); }
@@ -399,28 +455,59 @@ function moveTank(t, dir) {
   let ny = t.y;
   while (isSolid(nx, ny) && t.y - ny < 6) ny--;
   if (isSolid(nx, ny) || isSolid(nx, ny - 20)) return;
-  t.x = nx; t.y = ny; t.fuel -= 0.5;
+  t.x = nx; t.y = ny; t.fuel -= 0.5; t.cost += 0.5 * MOVE_COST;
+}
+function useItem(t, k) {
+  const it = t.items[k];
+  if (state !== 'aim' || charging || !it || it.used || t.usedItem || !t.alive) return;
+  const T = TANKS[t.type];
+  it.used = true; t.usedItem = true; t.cost += ITEM_COST;
+  if (it.id === 'heal') t.hp = Math.min(t.maxHp, t.hp + 30);
+  if (it.id === 'shield') t.shield = true;
+  if (it.id === 'double') t.double = true;
+  if (it.id === 'power') t.buff = 1.4;
+  if (it.id === 'warp') t.warpNext = true;
+  if (it.id === 'wind') wind = -wind;
+  if (it.id === 'cure') { t.poison = 0; if (t.lock > 0 || t.fuel === 0) t.fuel = t.fuelMax; t.lock = 0; }
+  if (it.id === 'fuel') { t.fuelMax = T.fuel * 2; t.fuel += T.fuel; }
+  pops.push({ x: t.x, y: t.y - 70, s: ITEMS.find(x => x.id === it.id).name, life: 80 });
+  tone(500, 900, 0.18, 'triangle', 0.12);
 }
 function muzzle(t) { const a = t.angle * Math.PI / 180; return { x: t.x + Math.cos(a) * 30 * t.face, y: t.y - 24 - Math.sin(a) * 30 }; }
 function makeShell(t, pow, da, w, ang = t.angle) {
   const a = (ang + da) * Math.PI / 180, v = pow * POW_K, o = muzzle(t);
-  return { x: o.x, y: o.y, vx: Math.cos(a) * v * t.face, vy: -Math.sin(a) * v, w, owner: t, age: 0, trail: [], dead: false, bounces: w.bounce || 0, prevVy: -1 };
+  return { x: o.x, y: o.y, vx: Math.cos(a) * v * t.face, vy: -Math.sin(a) * v, w, owner: t, age: 0, trail: [], dead: false, bounces: w.bounce || 0, prevVy: -1, mult: 1, amp: 1 };
 }
 function fire(t, pow) {
   charging = false; t.lastPow = pow; t.lastAng = t.angle;
-  const w = TANKS[t.type].w[t.weapon];
+  const T = TANKS[t.type];
+  if (t.warpNext) {
+    t.warpNext = false;
+    if (!t.second) t.cost += T.delay;
+    const s = makeShell(t, pow, 0, { r: 0, dmg: 0 }); s.warp = true;
+    shells = [s]; state = 'fly'; sfx.shot(); return;
+  }
+  const w = T.w[t.weapon];
   if (w.sp) t.spUsed = true;
+  if (!t.second) t.cost += T.delay + (w.cost || 0);
+  const mult = t.buff * (T.rage && t.hp < t.maxHp / 2 ? T.rage : 1);
+  t.buff = 1;
   const n = w.n || 1, sp = w.spread || 0;
-  shells = Array.from({ length: n }, (_, k) => makeShell(t, pow, (k - (n - 1) / 2) * sp, w));
+  shells = Array.from({ length: n }, (_, k) => Object.assign(makeShell(t, pow, (k - (n - 1) / 2) * sp, w), { mult }));
   state = 'fly'; sfx.shot();
 }
 function nearestEnemy(owner, x) { let best = null; for (const t of tanks) if (t.alive && t !== owner && (!best || Math.abs(t.x - x) < Math.abs(best.x - x))) best = t; return best; }
 function hitTank(s) { for (const t of tanks) if (t.alive && (t !== s.owner || s.age > 25) && Math.hypot(t.x - s.x, t.y - 18 - s.y) < 18) return true; return false; }
+const child = (s, o) => Object.assign({ owner: s.owner, age: 99, trail: [], dead: false, bounces: 0, prevVy: -1, child: true, mult: s.mult, amp: s.amp }, o);
 
 function stepShell(s) {
   const w = s.w;
   for (let i = 0; i < 4; i++) {
     s.vx += wind * WIND_K / 4; s.vy += G * (w.g || 1) / 4;
+    if (weather && Math.abs(s.x - weather.x) < weather.w / 2) {
+      if (weather.kind === 'amp' && s.amp === 1 && !s.warp) { s.amp = 1.5; tone(700, 1400, 0.2, 'sine', 0.1); }
+      if (weather.kind === 'twister' && s.y > 0) { s.vy -= 0.22 / 4; s.vx += Math.sin(tick * 0.2) * 0.04 / 4; }
+    }
     if (w.homing && s.vy > 0) {
       const tg = nearestEnemy(s.owner, s.x);
       if (tg) { // 지금 궤도의 예상 착탄점과 목표의 차이만큼만 보정한다
@@ -457,25 +544,43 @@ function stepShell(s) {
 function impact(s) {
   s.dead = true;
   const w = s.w;
-  if (w.sky) { strikes.push({ x: s.x, t: 40, w }); return; }
+  if (s.warp) {
+    const t = s.owner, x = Math.max(10, Math.min(WW - 10, s.x)), dir = s.vy < 0 ? 1 : -1;
+    let y = s.y | 0; while (isSolid(x, y) && y > 0 && y < WH) y += dir;
+    t.x = x; t.y = y; t.vy = 0;
+    for (let i = 0; i < 24; i++) { const a = Math.random() * 6.28; parts.push({ x, y: y - 16, vx: Math.cos(a) * 3, vy: Math.sin(a) * 3, life: 30, col: '#b9a3d9' }); }
+    tone(300, 1500, 0.3, 'sine', 0.12); return;
+  }
+  if (w.sky) { strikes.push({ x: s.x, t: 40, w, s }); return; }
   if (w.meteor) {
-    for (let k = 0; k < w.meteor; k++) shells.push({ x: s.x + (k - (w.meteor - 1) / 2) * 60, y: -30 - k * 40, vx: 0, vy: 6, w: { r: w.r, dmg: w.dmg }, owner: s.owner, age: 99, trail: [], dead: false, bounces: 0, prevVy: 1, child: true });
+    for (let k = 0; k < w.meteor; k++) shells.push(child(s, { x: s.x + (k - (w.meteor - 1) / 2) * 60, y: -30 - k * 40, vx: 0, vy: 6, w: { r: w.r, dmg: w.dmg }, prevVy: 1 }));
     return;
   }
-  explode(s.x, s.y, w);
+  explode(s.x, s.y, w, s);
   if (w.cluster) for (let k = 0; k < w.cluster; k++)
-    shells.push({ x: s.x, y: s.y - 6, vx: (Math.random() - 0.5) * 5, vy: -2.5 - Math.random() * 3, w: { r: 14, dmg: 11 }, owner: s.owner, age: 99, trail: [], dead: false, bounces: 0, prevVy: -1, child: true });
+    shells.push(child(s, { x: s.x, y: s.y - 6, vx: (Math.random() - 0.5) * 5, vy: -2.5 - Math.random() * 3, w: { r: 14, dmg: 11 } }));
+  if (w.mine) mines.push({ x: s.x, y: s.y - 2, owner: s.owner, armed: false });
+  if (w.fire) fires.push({ x: s.x, w: w.fire[0], turns: w.fire[1] });
 }
-function explode(x, y, w) {
+function explode(x, y, w, s) {
   crater(x, y, w.r);
   booms.push({ x, y, r: w.r, t: 0, max: 24 });
-  for (let i = 0; i < 22; i++) { const a = Math.random() * 6.28, s = Math.random() * 4 + 1; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 2, life: 30 + Math.random() * 20, col: Math.random() < 0.5 ? TANKS[0].acc : map.dirt[0] }); }
+  for (let i = 0; i < 22; i++) { const a = Math.random() * 6.28, sp = Math.random() * 4 + 1; parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2, life: 30 + Math.random() * 20, col: Math.random() < 0.5 ? TANKS[0].acc : map.dirt[0] }); }
+  const mult = s ? s.mult * s.amp : 1;
   for (const t of tanks) {
     if (!t.alive) continue;
     const d = Math.hypot(t.x - x, t.y - 16 - y), R = w.r + 16;
-    if (d < R) hurt(t, Math.round(w.dmg * (1 - 0.6 * d / R)));
+    if (d >= R) continue;
+    hurt(t, w.dmg * (1 - 0.6 * d / R) * mult);
+    if (w.lock) t.lock = w.lock;
+    if (w.poison) { t.poison = w.poison[0]; t.pdmg = w.poison[1]; }
   }
   sfx.boom(w.r);
+  for (const m of [...mines]) if (m.armed && Math.hypot(m.x - x, m.y - y) < w.r + 12) mineBoom(m);
+}
+function mineBoom(m) {
+  mines = mines.filter(o => o !== m);
+  explode(m.x, m.y, MINE_W, { mult: 1, amp: 1 });
 }
 
 // ---- AI ----
@@ -506,8 +611,22 @@ function planShot(t) {
   t.face = saveFace;
   return { face, weapon, angle: Math.max(T.amin, Math.min(T.amax, best.a + (Math.random() - 0.5) * 2 * D.a)), power: Math.max(10, Math.min(100, best.p + (Math.random() - 0.5) * 2 * D.p)) };
 }
+function aiItem(t) {
+  const has = id => t.items.findIndex(it => it.id === id && !it.used);
+  const tg = nearestEnemy(t, t.x), toward = tg && Math.sign(tg.x - t.x);
+  const want = [
+    [t.hp < t.maxHp * 0.4, 'heal'],
+    [t.poison > 0 || t.lock > 0, 'cure'],
+    [toward && wind * toward < -8, 'wind'],
+    [settings.diff === 'hard', 'power'],
+    [Math.random() < 0.3, 'double'],
+    [Math.random() < 0.2, 'shield'],
+  ];
+  for (const [ok, id] of want) { const k = has(id); if (ok && k >= 0) { useItem(t, k); return; } }
+}
 function aiStep(t) {
   if (ai.wait > 0) { ai.wait--; return; }
+  if (!ai.item) { ai.item = true; if (!t.second) aiItem(t); return; }
   if (!ai.plan) ai.plan = planShot(t);
   const p = ai.plan;
   if (t.face !== p.face) { t.face = p.face; return; }
@@ -529,6 +648,10 @@ function update() {
   tick++;
   if (!map) return;
   for (const t of tanks) fallTank(t);
+  for (const m of [...mines]) {
+    if (!isSolid(m.x, m.y + 1)) { m.y += 2; if (m.y >= WATER) { mines = mines.filter(o => o !== m); continue; } }
+    if (m.armed && tanks.some(t => t.alive && Math.abs(t.x - m.x) < 16 && Math.abs(t.y - m.y) < 24)) mineBoom(m);
+  }
   parts = parts.filter(p => (p.x += p.vx, p.y += p.vy, p.vy += 0.15, --p.life > 0));
   pops = pops.filter(p => (p.y -= 0.5, --p.life > 0));
   booms = booms.filter(b => ++b.t < b.max);
@@ -537,16 +660,17 @@ function update() {
   if (state === 'aim') {
     const t = tanks[turn];
     focus = t.x;
+    if (!t.alive) { charging = false; t.double = false; state = 'settle'; settle = 30; return; } // 이동 중 물·지뢰로 죽으면 차례를 끝낸다
     if (t.ai) aiStep(t); else humanStep(t);
     if (state === 'aim' && +settings.timer > 0) {
       timeLeft--;
       if (timeLeft > 0 && timeLeft <= 300 && timeLeft % 60 === 0) sfx.tick();
-      if (timeLeft <= 0) { if (charging) fire(t, power); else { state = 'settle'; settle = 30; } }
+      if (timeLeft <= 0) { if (charging) fire(t, power); else { if (!t.second) t.cost += TANKS[t.type].delay; t.double = false; state = 'settle'; settle = 30; } }
     }
   } else if (state === 'fly') {
     for (const s of [...shells]) if (!s.dead) stepShell(s);
     shells = shells.filter(s => !s.dead);
-    for (const k of strikes) if (--k.t === 0) { explode(k.x, surfaceY(k.x), k.w); sfx.zap(); }
+    for (const k of strikes) if (--k.t === 0) { explode(k.x, surfaceY(k.x), k.w, k.s); sfx.zap(); }
     strikes = strikes.filter(k => k.t > -12);
     focus = shells.length ? shells[0].x : strikes.length ? strikes[0].x : booms.length ? booms[booms.length - 1].x : null;
     if (!shells.length && !strikes.length) { state = 'settle'; settle = 50; }
@@ -560,22 +684,65 @@ function update() {
 // ---- 그리기 ----
 function txt(s, x, y, size, col = INK, align = 'left') { ctx.font = `700 ${size}px ${FONT}`; ctx.textAlign = align; ctx.fillStyle = col; ctx.fillText(s, x, y); }
 function panel(x, y, w, h) { ctx.beginPath(); ctx.roundRect(x, y, w, h, [8, 14, 9, 12]); skc(ctx, PAPER + 'ee', 1.8); }
+function statusTags(t) {
+  const a = [];
+  if (t.shield) a.push(['◎', '#6f9fd8']);
+  if (t.poison > 0) a.push([`독${t.poison}`, '#7a9a3a']);
+  if (t.lock > 0) a.push([`감전${t.lock}`, '#c9a227']);
+  if (TANKS[t.type].rage && t.hp < t.maxHp / 2) a.push(['분노', '#c8553d']);
+  return a;
+}
 
+function drawWeather() {
+  if (!weather) return;
+  const { x, w } = weather;
+  if (weather.kind === 'amp') {
+    ctx.fillStyle = '#f2d58a33'; ctx.fillRect(x - w / 2, 0, w, WATER);
+    ctx.setLineDash([6, 8]); ctx.strokeStyle = '#c9a227'; ctx.lineWidth = 2;
+    for (const e of [-1, 1]) { ctx.beginPath(); ctx.moveTo(x + e * w / 2, 0); ctx.lineTo(x + e * w / 2, WATER); ctx.stroke(); }
+    ctx.setLineDash([]);
+    for (let y = 40 + (tick % 60); y < WATER; y += 60) txt('×1.5', x, y, 16, '#c9a22799', 'center');
+  } else {
+    ctx.strokeStyle = '#8a9aa866'; ctx.lineWidth = 2;
+    for (let y = 10; y < WATER; y += 22) {
+      const ph = tick * 0.12 + y * 0.05, rw = w / 2 * (0.5 + 0.5 * y / WATER);
+      ctx.beginPath(); ctx.ellipse(x + Math.sin(ph) * 6, y, rw, 5, 0, ph % 6.28, ph % 6.28 + 4); ctx.stroke();
+    }
+  }
+}
+function drawHazards() {
+  for (const f of fires) {
+    for (let k = -f.w / 2; k <= f.w / 2; k += 10) {
+      const fx = f.x + k, fy = surfaceY(fx), h = 10 + Math.sin(tick * 0.3 + k) * 4;
+      if (fy >= WATER) continue;
+      ctx.beginPath(); ctx.moveTo(fx - 5, fy); ctx.quadraticCurveTo(fx - 4, fy - h * 0.6, fx, fy - h); ctx.quadraticCurveTo(fx + 4, fy - h * 0.6, fx + 5, fy); ctx.closePath();
+      skc(ctx, k % 20 ? '#f2b45a' : '#e07a4a', 1.1);
+    }
+  }
+  for (const m of mines) {
+    ctx.beginPath(); ctx.arc(m.x, m.y - 4, 5, Math.PI, 0); ctx.closePath(); skc(ctx, '#7b6d5f', 1.3);
+    if (m.armed && tick % 40 < 20) { ctx.beginPath(); ctx.arc(m.x, m.y - 8, 2, 0, 7); ctx.fillStyle = '#e07a6a'; ctx.fill(); }
+  }
+}
 function drawWorld() {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, VW, VH); ctx.clip();
   ctx.drawImage(bg, -camX * 0.35, 0);
   ctx.translate(-camX, 0);
+  drawWeather();
   ctx.drawImage(terr, 0, 0);
   ctx.beginPath(); ctx.moveTo(camX, WH);
   for (let x = camX; x <= camX + VW + 16; x += 16) ctx.lineTo(x, WATER + Math.sin(x * 0.05 + tick * 0.05) * 3);
   ctx.lineTo(camX + VW + 16, WH); ctx.closePath(); skc(ctx, '#9cc3d1', 1.8);
+  drawHazards();
   tanks.forEach((t, i) => {
     if (!t.alive) return;
     ctx.save(); ctx.translate(t.x, t.y); drawTankShape(ctx, t.type, t.col, t.face, t.angle, i === turn); ctx.restore();
+    if (t.shield) { ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.arc(t.x, t.y - 18, 30, 0, 7); ctx.strokeStyle = '#6f9fd8'; ctx.lineWidth = 3; ctx.stroke(); ctx.globalAlpha = 1; }
     ctx.beginPath(); ctx.roundRect(t.x - 22, t.y - 62, 44, 7, 3); skc(ctx, '#efe4c8', 1.2);
     ctx.fillStyle = t.hp / t.maxHp > 0.5 ? '#8fb36a' : t.hp / t.maxHp > 0.25 ? '#e9c15a' : '#e07a6a';
     ctx.fillRect(t.x - 21, t.y - 61, 42 * t.hp / t.maxHp, 5);
     txt(t.name, t.x, t.y - 67, 18, t.col === PCOL[0] ? '#3f6fae' : '#b0493a', 'center');
+    statusTags(t).forEach(([s, c], k) => txt(s, t.x + 28, t.y - 50 + k * 15, 14, c));
     if (i === turn && (state === 'aim' || state === 'fly')) {
       const by = t.y - 92 + Math.sin(tick * 0.15) * 3;
       ctx.beginPath(); ctx.moveTo(t.x - 7, by); ctx.lineTo(t.x + 7, by); ctx.lineTo(t.x, by + 9); ctx.closePath(); skc(ctx, '#f2d58a', 1.4);
@@ -589,7 +756,7 @@ function drawWorld() {
   for (const s of shells) {
     ctx.strokeStyle = INK; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.5; ctx.setLineDash([3, 4]);
     ctx.beginPath(); s.trail.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
-    ctx.beginPath(); ctx.arc(s.x, Math.max(8, s.y), s.child ? 4 : 6, 0, 7); skc(ctx, TANKS[s.owner.type].acc, 1.5);
+    ctx.beginPath(); ctx.arc(s.x, Math.max(8, s.y), s.child ? 4 : 6, 0, 7); skc(ctx, s.warp ? '#b9a3d9' : s.amp > 1 ? '#f2d58a' : TANKS[s.owner.type].acc, 1.5);
     if (s.y < 0) txt('▲', s.x, 20, 18, INK, 'center');
   }
   for (const k of strikes) {
@@ -614,17 +781,22 @@ function drawWorld() {
 }
 
 function drawTopHud() {
-  // 플레이어 목록
+  // 플레이어 목록: 딜레이는 가장 낮은 쪽을 0으로 보인다
+  const base = Math.min(...tanks.filter(t => t.alive).map(t => t.delay));
   tanks.forEach((t, i) => {
-    const x = 12, y = 12 + i * 50;
-    panel(x, y, 220, 42);
-    ctx.save(); ctx.translate(x + 26, y + 38); ctx.scale(0.62, 0.62); drawTankShape(ctx, t.type, t.col, 1, 30, false); ctx.restore();
+    const x = 12, y = 12 + i * 60;
+    panel(x, y, 236, 54);
+    ctx.save(); ctx.translate(x + 26, y + 40); ctx.scale(0.62, 0.62); drawTankShape(ctx, t.type, t.col, 1, 30, false); ctx.restore();
     txt(`${t.name} · ${TANKS[t.type].name}`, x + 52, y + 19, 18, i === turn ? (i ? '#b0493a' : '#3f6fae') : INK);
     ctx.fillStyle = '#efe4c8'; ctx.fillRect(x + 52, y + 26, 110, 7);
     ctx.fillStyle = t.alive ? '#8fb36a' : '#c4bbad'; ctx.fillRect(x + 52, y + 26, 110 * t.hp / t.maxHp, 7);
     ctx.strokeStyle = INK; ctx.lineWidth = 1.2; ctx.strokeRect(x + 52, y + 26, 110, 7);
     const need = Math.ceil(+settings.rounds / 2);
-    for (let k = 0; k < need; k++) txt(k < wins[i] ? '★' : '☆', x + 172 + k * 15, y + 34, 16, '#c8553d');
+    txt(`${wins[i]}/${need}승`, x + 228, y + 17, 13, '#4a3b2caa', 'right');
+    for (let k = 0; k < need; k++) txt(k < wins[i] ? '★' : '☆', x + 228 - (need - 1 - k) * 15, y + 34, 16, '#c8553d', 'right');
+    const pend = i === turn && state !== 'roundover' ? ` (+${Math.round(t.cost)})` : '';
+    txt(`딜레이 ${t.alive ? t.delay - base : '-'}${pend}`, x + 52, y + 48, 14, '#4a3b2caa');
+    let tx = x + 150; for (const [s, c] of statusTags(t)) { txt(s, tx, y + 48, 14, c); tx += ctx.measureText(s).width + 6; }
   });
   // 바람
   panel(VW / 2 - 100, 10, 200, 46);
@@ -645,8 +817,13 @@ function drawTopHud() {
     txt(String(s), x, y + 7, 20, INK, 'center');
   }
   txt(`${round}판 · ${map.name}`, VW - 14, 28, 18, INK, 'right');
+  if (weather) txt(`기후 · ${WEATHER[weather.kind]}`, VW - 14, 50, 16, '#c9a227', 'right');
+  const t = tanks[turn];
+  if (t && t.second && state === 'aim') txt('두 번째 발!', VW / 2, 80, 22, '#c8553d', 'center');
 }
 
+// 콘솔 안의 클릭 영역. drawConsole 과 캔버스 클릭이 같이 쓴다
+const CON = { sx: 196, wy: 8, py: 48, gx: 240, gw: 348, my: 76, iy: 96, iw: 106, ih: 36 };
 function drawConsole() {
   const y0 = VH;
   ctx.fillStyle = PAPER; ctx.fillRect(0, y0, VW, HUD);
@@ -654,7 +831,7 @@ function drawConsole() {
   ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, y0 + 1); ctx.lineTo(VW, y0 + 1); ctx.stroke();
   const t = tanks[turn], T = TANKS[t.type];
   // 각도 다이얼
-  const cx = 96, cy = y0 + 104, R = 78, dir = t.face;
+  const cx = 96, cy = y0 + 126, R = 86, dir = t.face;
   const toA = deg => dir > 0 ? -deg * Math.PI / 180 : Math.PI + deg * Math.PI / 180;
   ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI, 0); ctx.closePath(); skc(ctx, '#efe4c8', 1.8);
   ctx.beginPath(); ctx.moveTo(cx, cy);
@@ -666,39 +843,59 @@ function drawConsole() {
   const a = toA(t.angle);
   ctx.strokeStyle = '#c8553d'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * (R - 8), cy + Math.sin(a) * (R - 8)); ctx.stroke();
   ctx.beginPath(); ctx.arc(cx, cy, 6, 0, 7); skc(ctx, '#c8553d', 1.4);
-  txt(`${Math.round(t.angle)}°`, cx, cy - 26, 26, INK, 'center');
-  // 탄 슬롯
-  const sx = 196;
+  txt(`${Math.round(t.angle)}°`, cx, cy - 28, 26, INK, 'center');
+  // 탄 슬롯: 오른쪽 작은 숫자는 그 탄이 더 쌓는 딜레이
+  const { sx } = CON;
   T.w.forEach((w, k) => {
-    const x = sx + k * 150, used = k === 2 && t.spUsed;
-    ctx.beginPath(); ctx.roundRect(x, y0 + 10, 142, 30, [8, 12, 9, 11]); skc(ctx, k === t.weapon ? '#f2b8a2' : k === 2 ? '#f2d58a' : PAPER, 1.6);
-    txt(`${k + 1} ${k === 2 ? '★' : ''}${w.name}`, x + 10, y0 + 31, 19, used ? '#4a3b2c66' : INK);
-    if (used) { ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 8, y0 + 25); ctx.lineTo(x + 134, y0 + 25); ctx.stroke(); }
+    const x = sx + k * 150, y = y0 + CON.wy, used = k === 2 && t.spUsed;
+    ctx.beginPath(); ctx.roundRect(x, y, 142, 30, [8, 12, 9, 11]); skc(ctx, k === t.weapon && !t.warpNext ? '#f2b8a2' : k === 2 ? '#f2d58a' : PAPER, 1.6);
+    txt(`${k + 1} ${k === 2 ? '★' : ''}${w.name}`, x + 8, y + 21, 18, used ? '#4a3b2c66' : INK);
+    if (w.cost) txt(`+${w.cost}`, x + 136, y + 20, 13, '#4a3b2c99', 'right');
+    if (used) { ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 8, y + 15); ctx.lineTo(x + 134, y + 15); ctx.stroke(); }
   });
   // 파워
-  const px = sx, py = y0 + 54, pw = 442;
-  txt('파워', px, py + 16, 18); const gx = px + 44, gw = pw - 44 - 50;
+  const py = y0 + CON.py, { gx, gw } = CON;
+  txt('파워', sx, py + 16, 18);
   ctx.beginPath(); ctx.roundRect(gx, py + 2, gw, 18, [6, 9, 7, 8]); skc(ctx, '#efe4c8', 1.6);
   const pg = ctx.createLinearGradient(gx, 0, gx + gw, 0); pg.addColorStop(0, '#e9c15a'); pg.addColorStop(1, '#e07a6a');
   ctx.fillStyle = pg; ctx.fillRect(gx + 2, py + 4, (gw - 4) * power / 100, 14);
   ctx.strokeStyle = INK; ctx.lineWidth = 1;
   for (let k = 1; k < 10; k++) { ctx.beginPath(); ctx.moveTo(gx + gw * k / 10, py + 14); ctx.lineTo(gx + gw * k / 10, py + 20); ctx.stroke(); }
-  if (t.lastPow != null) { const mx = gx + gw * t.lastPow / 100; ctx.beginPath(); ctx.moveTo(mx, py + 1); ctx.lineTo(mx - 6, py - 8); ctx.lineTo(mx + 6, py - 8); ctx.closePath(); skc(ctx, '#6f9fd8', 1.2); }
-  txt(String(Math.round(power)), px + pw, py + 17, 20, INK, 'right');
+  if (t.lastPow != null) { const mx = gx + gw * t.lastPow / 100; ctx.beginPath(); ctx.moveTo(mx, py + 1); ctx.lineTo(mx - 6, py - 7); ctx.lineTo(mx + 6, py - 7); ctx.closePath(); skc(ctx, '#6f9fd8', 1.2); }
+  if (t.mark != null) {
+    const mx = gx + gw * t.mark / 100;
+    ctx.strokeStyle = '#c8553d'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(mx, py - 2); ctx.lineTo(mx, py + 24); ctx.stroke();
+    txt(String(t.mark), mx, py - 3, 13, '#c8553d', 'center');
+  }
+  txt(String(Math.round(power)), gx + gw + 46, py + 17, 20, INK, 'right');
   // 이동
-  txt('이동', px, py + 44, 18);
-  ctx.beginPath(); ctx.roundRect(gx, py + 32, gw, 10, 5); skc(ctx, '#efe4c8', 1.4);
-  ctx.fillStyle = '#8fb36a'; ctx.fillRect(gx + 2, py + 34, (gw - 4) * Math.max(0, t.fuel) / T.fuel, 6);
+  const my = y0 + CON.my;
+  txt('이동', sx, my + 10, 16);
+  ctx.beginPath(); ctx.roundRect(gx, my + 1, gw, 10, 5); skc(ctx, t.lock > 0 && t.fuel === 0 ? '#e9c15a55' : '#efe4c8', 1.4);
+  ctx.fillStyle = '#8fb36a'; ctx.fillRect(gx + 2, my + 3, (gw - 4) * Math.max(0, t.fuel) / t.fuelMax, 6);
+  // 아이템
+  t.items.forEach((it, k) => {
+    const I = ITEMS.find(x => x.id === it.id), x = sx + k * (CON.iw + 6), y = y0 + CON.iy;
+    const off = it.used || t.usedItem;
+    ctx.beginPath(); ctx.roundRect(x, y, CON.iw, CON.ih, [7, 10, 8, 9]); skc(ctx, it.used ? '#e2d9c6' : PAPER, 1.5);
+    ctx.globalAlpha = off ? 0.4 : 1;
+    txt('QWER'[k], x + 6, y + 13, 12, '#4a3b2c99');
+    txt(I.icon, x + 22, y + 26, 20, '#c8553d', 'center');
+    txt(I.name, x + 38, y + 24, 15);
+    ctx.globalAlpha = 1;
+    if (it.used) { ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 6, y + CON.ih / 2); ctx.lineTo(x + CON.iw - 6, y + CON.ih / 2); ctx.stroke(); }
+  });
   // 미니맵
-  const mx = 666, my = y0 + 10, mw = 282, mh = 100;
-  ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, [8, 12, 9, 11]); skc(ctx, map.sky[1], 1.6);
-  ctx.save(); ctx.beginPath(); ctx.rect(mx + 2, my + 2, mw - 4, mh - 4); ctx.clip();
-  ctx.drawImage(terr, mx, my, mw, mh);
+  const mx = 666, mmy = y0 + 10, mw = 282, mh = 120;
+  ctx.beginPath(); ctx.roundRect(mx, mmy, mw, mh, [8, 12, 9, 11]); skc(ctx, map.sky[1], 1.6);
+  ctx.save(); ctx.beginPath(); ctx.rect(mx + 2, mmy + 2, mw - 4, mh - 4); ctx.clip();
+  ctx.drawImage(terr, mx, mmy, mw, mh);
   const sxk = mw / WW, syk = mh / WH;
-  ctx.fillStyle = '#9cc3d1'; ctx.fillRect(mx, my + WATER * syk, mw, mh);
-  for (const o of tanks) if (o.alive) { ctx.beginPath(); ctx.arc(mx + o.x * sxk, my + (o.y - 10) * syk, 4, 0, 7); skc(ctx, o.col, 1.2); }
-  for (const s of shells) { ctx.fillStyle = INK; ctx.fillRect(mx + s.x * sxk - 1.5, my + Math.max(0, s.y) * syk - 1.5, 3, 3); }
-  ctx.strokeStyle = '#c8553d'; ctx.lineWidth = 2; ctx.strokeRect(mx + camX * sxk, my + 1, VW * sxk, mh - 2);
+  ctx.fillStyle = '#9cc3d1'; ctx.fillRect(mx, mmy + WATER * syk, mw, mh);
+  if (weather) { ctx.fillStyle = weather.kind === 'amp' ? '#f2d58a66' : '#8a9aa855'; ctx.fillRect(mx + (weather.x - weather.w / 2) * sxk, mmy, weather.w * sxk, mh); }
+  for (const o of tanks) if (o.alive) { ctx.beginPath(); ctx.arc(mx + o.x * sxk, mmy + (o.y - 10) * syk, 4, 0, 7); skc(ctx, o.col, 1.2); }
+  for (const s of shells) { ctx.fillStyle = INK; ctx.fillRect(mx + s.x * sxk - 1.5, mmy + Math.max(0, s.y) * syk - 1.5, 3, 3); }
+  ctx.strokeStyle = '#c8553d'; ctx.lineWidth = 2; ctx.strokeRect(mx + camX * sxk + 3, mmy + 3, VW * sxk - 6, mh - 6);
   ctx.restore();
 }
 
@@ -710,8 +907,8 @@ function draw() {
   drawConsole();
   if (banner) {
     ctx.globalAlpha = Math.min(1, banner.t / 20);
-    panel(VW / 2 - 200, VH / 2 - 50, 400, 80);
-    txt(banner.text, VW / 2, VH / 2 + 4, 40, '#c8553d', 'center');
+    panel(VW / 2 - 260, VH / 2 - 50, 520, 80);
+    txt(banner.text, VW / 2, VH / 2 + 4, 36, '#c8553d', 'center');
     ctx.globalAlpha = 1;
   }
 }
@@ -735,21 +932,32 @@ function buildSettings() {
   const vol = $('vol'); vol.value = settings.vol; $('volv').textContent = settings.vol;
   vol.oninput = () => { settings.vol = +vol.value; $('volv').textContent = vol.value; saveSettings(); if (ac) master.gain.value = settings.vol / 100; };
 }
+let selStep = 0, selTank = null, selItems = [];
 function buildSelect() {
-  picks = [];
+  picks = []; itemPicks = [[], []]; selStep = 0; selTank = null; selItems = [];
   const box = $('tanks'); box.innerHTML = '';
   TANKS.forEach((T, k) => {
     const el = document.createElement('div'); el.className = 'tank'; el.dataset.k = k;
-    el.innerHTML = `<canvas width="260" height="180"></canvas><h3>${T.name}</h3><p>${T.desc} · 체력 ${Math.round(T.hp * 100)}% · 각도 ${T.amin}~${T.amax}°</p>
+    el.innerHTML = `<canvas width="260" height="180"></canvas><h3>${T.name}</h3><p>${T.desc}<br>체력 ${Math.round(T.hp * 100)}% · 방어 ${Math.round(T.def * 100)}% · 딜레이 ${T.delay} · 각도 ${T.amin}~${T.amax}°</p>
       <ul>${T.w.map((w, i) => `<li><b>${i + 1}${i === 2 ? ' ★' : ''} ${w.name}</b> ${weaponNote(w)}</li>`).join('')}</ul>`;
     const c = el.querySelector('canvas').getContext('2d'); c.scale(2, 2); c.translate(65, 72); c.scale(1.6, 1.6); drawTankShape(c, k, '#efe4c8', 1, 35, false);
-    el.onclick = () => pickTank(k);
+    el.onclick = () => { selTank = k; updateSelect(); };
     box.appendChild(el);
   });
+  $('items').innerHTML = ITEMS.map(I => `<div class="item" data-id="${I.id}"><b>${I.icon}</b>${I.name}<br><span style="opacity:.75">${I.desc}</span></div>`).join('');
+  for (const el of document.querySelectorAll('.item')) el.onclick = () => {
+    const id = el.dataset.id, k = selItems.indexOf(id);
+    if (k >= 0) selItems.splice(k, 1); else if (selItems.length < 4) selItems.push(id);
+    updateSelect();
+  };
   updateSelect();
 }
 function weaponNote(w) {
   if (w.drill) return '땅을 뚫고 들어가 터짐';
+  if (w.mine) return '맞은 자리에 지뢰를 묻음';
+  if (w.lock) return `감전시켜 ${w.lock}차례 이동 봉쇄`;
+  if (w.poison) return `독: ${w.poison[0]}차례 동안 ${w.poison[1]}씩`;
+  if (w.fire) return `불길이 ${w.fire[1]}차례 남아 번짐`;
   if (w.split) return '꼭대기에서 세 갈래로';
   if (w.sky) return '맞은 자리에 벼락';
   if (w.bounce) return `${w.bounce}번 튕김`;
@@ -761,19 +969,27 @@ function weaponNote(w) {
   if (w.r >= 55) return '크게 파이고 피해는 적음';
   return `피해 ${w.dmg}`;
 }
-function pickTank(k) {
-  if (picks.length >= 2) picks = [];
-  picks.push(k);
-  if (vsAI && picks.length === 1) picks.push(Math.random() * TANKS.length | 0);
-  updateSelect();
+function selectNext() {
+  picks[selStep] = selTank; itemPicks[selStep] = [...selItems];
+  if (vsAI) {
+    picks[1] = Math.random() * TANKS.length | 0;
+    itemPicks[1] = [...ITEMS].sort(() => Math.random() - 0.5).slice(0, 4).map(I => I.id);
+  } else if (selStep === 0) { selStep = 1; selTank = null; selItems = []; updateSelect(); return; }
+  show(null); newMatch();
 }
 function updateSelect() {
+  const who = selStep ? '2P' : '1P';
   for (const el of document.querySelectorAll('.tank')) {
     const k = +el.dataset.k; el.className = 'tank'; el.querySelector('.tag')?.remove();
-    picks.forEach((p, i) => { if (p === k) { el.classList.add(i ? 'p2' : 'p1'); el.insertAdjacentHTML('beforeend', `<span class="tag">${i ? (vsAI ? 'CPU' : '2P') : '1P'}</span>`); } });
+    if (selStep === 1 && picks[0] === k) { el.classList.add('p1'); el.insertAdjacentHTML('beforeend', '<span class="tag">1P</span>'); }
+    if (selTank === k) { el.classList.add(selStep ? 'p2' : 'p1'); el.insertAdjacentHTML('beforeend', `<span class="tag">${who}</span>`); }
   }
-  $('who').textContent = picks.length >= 2 ? '준비 완료! 다시 누르면 처음부터 고릅니다' : picks.length ? '2P 탱크를 고르세요' : '1P 탱크를 고르세요';
-  $('go').toggleAttribute('disabled', picks.length < 2);
+  for (const el of document.querySelectorAll('.item')) el.classList.toggle('on', selItems.includes(el.dataset.id));
+  $('itemCnt').textContent = selItems.length;
+  $('who').textContent = `${who} 탱크를 고르세요`;
+  const ready = selTank != null && selItems.length === 4;
+  $('go').textContent = vsAI || selStep === 1 ? '시작' : '다음';
+  $('go').toggleAttribute('disabled', !ready);
 }
 document.addEventListener('click', e => {
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
@@ -781,8 +997,16 @@ document.addEventListener('click', e => {
   if (act === 'solo' || act === 'duo') { vsAI = act === 'solo'; buildSelect(); show('select'); }
   if (act === 'settings') show('settings');
   if (act === 'back') { map = null; show('menu'); }
-  if (act === 'go') { show(null); newMatch(); }
+  if (act === 'go') selectNext();
   if (act === 'again') { show(null); newMatch(); }
+});
+cv.addEventListener('click', e => {
+  if (state !== 'aim') return;
+  const t = tanks[turn]; if (t.ai) return;
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * VW / r.width, y = (e.clientY - r.top) * (VH + HUD) / r.height - VH;
+  if (y >= CON.wy && y <= CON.wy + 30) { const k = Math.floor((x - CON.sx) / 150); if (k >= 0 && k < 3 && !charging && !(k === 2 && t.spUsed)) t.weapon = k; }
+  if (y >= CON.py - 6 && y <= CON.py + 26 && x >= CON.gx && x <= CON.gx + CON.gw) t.mark = Math.round((x - CON.gx) / CON.gw * 100);
+  if (y >= CON.iy && y <= CON.iy + CON.ih) { const k = Math.floor((x - CON.sx) / (CON.iw + 6)); if (k >= 0 && k < 4) useItem(t, k); }
 });
 
 addEventListener('keydown', e => {
@@ -795,6 +1019,8 @@ addEventListener('keydown', e => {
   if (t.ai) return;
   if (e.code === 'Space' && !charging && !e.repeat) { charging = true; power = 0; }
   if (!charging && /^Digit[123]$/.test(e.code)) { const k = +e.code.slice(5) - 1; if (!(k === 2 && t.spUsed)) t.weapon = k; }
+  const ik = ['KeyQ', 'KeyW', 'KeyE', 'KeyR'].indexOf(e.code); if (ik >= 0) useItem(t, ik);
+  if (e.code === 'BracketLeft' || e.code === 'BracketRight') t.mark = Math.max(0, Math.min(100, (t.mark ?? Math.round(t.lastPow ?? 50)) + (e.code === 'BracketLeft' ? -1 : 1)));
 });
 addEventListener('keyup', e => {
   keys[e.code] = false;
