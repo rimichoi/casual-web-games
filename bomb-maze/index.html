@@ -35,6 +35,15 @@ label{font-size:20px}
 input[type=range]{accent-color:#c8553d;width:160px}
 .foot{display:flex;gap:12px;justify-content:flex-end;margin-top:16px}
 .foot .btn{font-size:20px;padding:6px 18px}
+.chars{display:grid;grid-template-columns:repeat(5,130px);gap:10px;margin:8px 0}
+.char{border:2px solid #4a3b2c;border-radius:12px 9px 14px 10px;padding:6px 8px 8px;cursor:pointer;background:#fbf6ea}
+.char.on{background:#d9e6f5}
+.char canvas{border:0;box-shadow:none;width:110px;height:82px;max-height:none;margin:0 auto}
+.char h3{font-family:Gaegu,sans-serif;margin:0;font-size:22px;text-align:center}
+.char p{margin:0 0 4px;font-size:12px;text-align:center;opacity:.8;min-height:30px}
+.st{font-family:Gaegu,sans-serif;font-weight:700;font-size:14px;display:flex;align-items:center;gap:4px}
+.bar{flex:1;height:8px;border:1.5px solid #4a3b2c;border-radius:4px;display:flex;overflow:hidden;background:#fbf6ea}
+.bar i{background:#e07a6a}.bar u{background:#f2b8a2}
 .score{font-family:Gaegu,sans-serif;font-weight:700;font-size:24px;text-align:center;margin:4px 0 16px}
 </style>
 </head>
@@ -47,7 +56,7 @@ input[type=range]{accent-color:#c8553d;width:160px}
   <div class="title">풍선 미로</div>
   <p class="sub">물풍선으로 상자를 부수고, 아이템을 모아 끝까지 살아남으세요</p>
   <div class="btns">
-    <div class="btn" data-act="start">시작하기</div>
+    <div class="btn" data-act="pick">시작하기</div>
     <div class="btn ghost" data-act="settings">게임 설정</div>
   </div>
 </div></div>
@@ -64,61 +73,99 @@ input[type=range]{accent-color:#c8553d;width:160px}
   <div class="foot"><div class="btn" data-act="back">확인</div></div>
 </div></div>
 
+<div id="select" class="ov"><div class="card">
+  <h2 style="text-align:center">캐릭터를 고르세요</h2>
+  <div class="chars" id="chars"></div>
+  <p class="sub" style="margin:10px 0 0">막대: 진한 칸은 시작 능력, 옅은 칸은 아이템으로 키울 수 있는 최대치</p>
+  <div class="foot"><div class="btn ghost" data-act="back">뒤로</div><div class="btn" data-act="start">시작</div></div>
+</div></div>
+
 <div id="result" class="ov"><div class="card" style="min-width:360px">
   <div class="title" id="rtitle">승리!</div>
   <div class="score" id="rscore"></div>
-  <div class="btns"><div class="btn" data-act="start">다시 하기</div><div class="btn ghost" data-act="back">메뉴로</div></div>
+  <div class="btns"><div class="btn" data-act="start">다시 하기</div><div class="btn alt" data-act="pick">캐릭터 바꾸기</div><div class="btn ghost" data-act="back">메뉴로</div></div>
 </div></div>
 </div>
-<div id="help">방향키 이동 · 스페이스 물풍선 · Esc 메뉴 · <a href="../">목록</a></div>
+<div id="help">방향키 이동 · 스페이스 물풍선 · Z 바늘(갇혔을 때) · X 장갑 던지기 · Esc 메뉴 · <a href="../">목록</a></div>
 </div>
 <script>
 'use strict';
-const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const cv = document.getElementById('c');
+let ctx = cv.getContext('2d');
 const COLS = 15, ROWS = 13, T = 40, BW = COLS * T, BH = ROWS * T, SIDE = 240, W = BW + SIDE, H = BH + 40;
 const OX = 0, OY = 40;
-const FUSE = 150, FLAME = 28, DYING = 45;
+const FUSE = 150, FLAME = 28, DYING = 45, TRAP = 240, CURSE = 480;
 const EMPTY = 0, WALL = 1, BLOCK = 2;
 const INK = '#4a3b2c', PAPER = '#fbf6ea', FONT = 'Gaegu, Pretendard, sans-serif';
-const ITEMS = ['range', 'count', 'speed'];
+// 상자에서 나오는 아이템과 그 비율
+const ITEM_W = { range: 30, count: 30, speed: 22, needle: 7, shoe: 5, glove: 4, mount: 5, devil: 4, maxrange: 3 };
+const ITEM_INFO = {
+  range: ['↔', '#8fc0d8'], count: ['+1', '#f2b8d2'], speed: ['»', '#f2d58a'], needle: ['바늘', '#e3ecd0'], shoe: ['신발', '#d9c3a5'],
+  glove: ['장갑', '#f2c9a2'], mount: ['구름', '#ffffff'], devil: ['악마', '#e07a6a'], maxrange: ['MAX', '#6fb0d6'],
+};
 const SPAWNS = [[1, 1], [13, 11], [13, 1], [1, 11]];
 const COLORS = ['#6f9fd8', '#e07a6a', '#e9c15a', '#a58bc9'];
-const NAMES = ['나', '봇 콩이', '봇 밤이', '봇 솔이'];
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+// st/mx: [풍선 개수, 물줄기, 속도 단계]
+const CHARS = [
+  { name: '동글이', desc: '무난한 균형형', st: [1, 1, 3], mx: [6, 7, 8] },
+  { name: '뾰족이', desc: '풍선을 많이 놓음', st: [2, 1, 2], mx: [9, 6, 7] },
+  { name: '날쌘이', desc: '처음부터 빠름', st: [1, 1, 5], mx: [5, 6, 10] },
+  { name: '쭉쭉이', desc: '물줄기가 길게 자람', st: [1, 2, 2], mx: [6, 9, 7] },
+  { name: '몽실이', desc: '바늘 하나를 들고 시작', st: [1, 1, 3], mx: [7, 7, 8], needle: 1 },
+];
+const spd = lv => 0.045 + lv * 0.007;
 const MAPS = [
   { id: 'town', name: '기본 마을', floor: ['#efe4c8', '#e7dbbd'], block: '#d9a46b', wall: '#a59a8a', fill: 0.72, layout: (c, r) => r % 2 === 0 && c % 2 === 0 },
   { id: 'plaza', name: '꽃밭 광장', floor: ['#e3ecd0', '#d8e4c2'], block: '#e6b98a', wall: '#9fae8e', fill: 0.5,
     layout: (c, r) => r % 4 === 2 && c % 4 === 2 || (Math.abs(c - 7) <= 1 && Math.abs(r - 6) <= 1 ? 'open' : false) },
   { id: 'stone', name: '돌담 미로', floor: ['#ece2d6', '#e2d6c6'], block: '#cf9a6a', wall: '#8f8578', fill: 0.62,
     layout: (c, r) => (r % 2 === 0 && c % 2 === 0) || (r === 6 && c > 2 && c < 12 && c % 4 !== 3) || (c === 7 && (r === 3 || r === 9)) },
+  { id: 'river', name: '냇가 다리', floor: ['#e6edd6', '#dce6c8'], block: '#d9a46b', wall: '#9fae8e', fill: 0.62,
+    layout: (c, r) => c === 7 ? (r === 3 || r === 9 ? 'open' : 'water') : r % 2 === 0 && c % 2 === 0 && c !== 6 && c !== 8 },
+  { id: 'field', name: '넓은 운동장', floor: ['#f0e6cf', '#e8dcc0'], block: '#e2b07a', wall: '#a59a8a', fill: 0.55,
+    layout: (c, r) => (c === 4 || c === 10) && (r === 4 || r === 8) },
 ];
 const DIFF = {
-  easy: { think: 40, bomb: 0.45, speed: 0.05, hunt: false, margin: 30 },
-  normal: { think: 12, bomb: 0.85, speed: 0.06, hunt: false, margin: 8 },
-  hard: { think: 0, bomb: 1, speed: 0.065, hunt: true, margin: 4 },
+  easy: { think: 40, bomb: 0.45, slv: -1, hunt: false, rescue: false, margin: 30, needle: 150 },
+  normal: { think: 12, bomb: 0.85, slv: 0, hunt: false, rescue: true, margin: 8, needle: 50 },
+  hard: { think: 0, bomb: 1, slv: 0, hunt: true, rescue: true, margin: 4, needle: 12 },
 };
 const settings = Object.assign({ diff: 'normal', bots: '3', rounds: '3', start: '1', timer: '180', map: 'random', vol: 70 },
   JSON.parse(localStorage.getItem('bombmaze-settings') || '{}'));
 const saveSettings = () => localStorage.setItem('bombmaze-settings', JSON.stringify(settings));
 
 const keys = {};
-let state = 'menu', grid, hidden, items, bombs, flames, ents, tick = 0, endTimer = 0, map, round = 1, wins = [], timeLeft = 0, banner = null;
+let state = 'menu', grid, water, hidden, items, bombs, flames, ents, tick = 0, endTimer = 0, map, round = 1, wins = [], timeLeft = 0, banner = null;
+let myChar = 0, botChars = [];
 
 const inside = (c, r) => c >= 0 && r >= 0 && c < COLS && r < ROWS;
 const bombAt = (c, r) => bombs.find(b => b.c === c && b.r === r);
 const cellOf = e => [Math.round(e.x), Math.round(e.y)];
 const live = e => e.alive && !e.dying;
+const free = e => live(e) && !e.trap;
+const nameOf = (i, type) => i === 0 ? '나' : `봇 ${CHARS[type].name}`;
+function randItem() {
+  let n = Math.random() * Object.values(ITEM_W).reduce((a, b) => a + b);
+  for (const [k, w] of Object.entries(ITEM_W)) if ((n -= w) < 0) return k;
+  return 'range';
+}
 
-function newMatch() { round = 1; wins = []; newRound(); }
+function newMatch() {
+  round = 1; wins = [];
+  botChars = [1, 2, 3].map(() => Math.random() * CHARS.length | 0);
+  newRound();
+}
 function newRound() {
   map = settings.map === 'random' ? MAPS[Math.random() * MAPS.length | 0] : MAPS.find(m => m.id === settings.map);
-  grid = []; hidden = {}; items = {}; bombs = []; flames = {};
+  grid = []; water = new Set(); hidden = {}; items = {}; bombs = []; flames = {};
   for (let r = 0; r < ROWS; r++) {
     grid.push([]);
     for (let c = 0; c < COLS; c++) {
       const lay = map.layout(c, r);
       let v = EMPTY;
       if (r === 0 || c === 0 || r === ROWS - 1 || c === COLS - 1 || lay === true) v = WALL;
+      else if (lay === 'water') { v = WALL; water.add(r * COLS + c); }
       else if (lay !== 'open' && Math.random() < map.fill) v = BLOCK;
       grid[r].push(v);
     }
@@ -128,12 +175,16 @@ function newRound() {
     if (inside(c + dc, r + dr) && grid[r + dr][c + dc] !== WALL || (dc === 0 && dr === 0)) grid[r + dr][c + dc] = EMPTY;
   }
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++)
-    if (grid[r][c] === BLOCK && Math.random() < 0.38) hidden[r * COLS + c] = ITEMS[Math.random() * 3 | 0];
-  const st = { 1: [1, 2, 0], 2: [2, 3, 1], 3: [4, 5, 2] }[settings.start], D = DIFF[settings.diff];
-  ents = SPAWNS.slice(0, n).map(([c, r], i) => ({
-    x: c, y: r, i, col: COLORS[i], name: NAMES[i], ai: i > 0, alive: true, dying: 0,
-    speed: (i ? D.speed : 0.06) + st[2] * 0.01, max: st[0], active: 0, range: st[1], dir: [0, 1], moving: false, target: null, think: 0,
-  }));
+    if (grid[r][c] === BLOCK && Math.random() < 0.4) hidden[r * COLS + c] = randItem();
+  const D = DIFF[settings.diff];
+  ents = SPAWNS.slice(0, n).map(([c, r], i) => {
+    const type = i ? botChars[i - 1] : myChar, C = CHARS[type];
+    const st = C.st.map((v, k) => settings.start === '3' ? C.mx[k] : Math.min(C.mx[k], v + (settings.start === '2' ? 1 : 0)));
+    const slv = Math.max(1, st[2] + (i ? D.slv : 0));
+    return { x: c, y: r, i, type, col: COLORS[i], name: nameOf(i, type), ai: i > 0, alive: true, dying: 0,
+      max: st[0], range: st[1], slv, speed: spd(slv), active: 0, dir: [0, 1], moving: false, target: null, think: 0,
+      needles: C.needle || 0, shoe: false, glove: false, mount: false, curse: 0, trap: 0, trapT: 0, inv: 0 };
+  });
   if (!wins.length) wins = ents.map(() => 0);
   timeLeft = +settings.timer * 60;
   endTimer = 0;
@@ -146,9 +197,10 @@ function passable(c, r, e) {
   const b = bombAt(c, r);
   return !b || b.pass.has(e);
 }
+const curSpeed = e => e.trap ? 0.012 : e.speed;
 // 축 이동: 중심을 지나 다음 칸으로 넘어가려면 그 칸이 열려 있어야 한다. 비뚤어져 있으면 먼저 줄을 맞춘다.
 function stepAxis(e, a, b, d) {
-  const s = e.speed, cb = Math.round(e[b]), off = e[b] - cb, ca = Math.round(e[a]);
+  const s = curSpeed(e), cb = Math.round(e[b]), off = e[b] - cb, ca = Math.round(e[a]);
   const open = (ia, ib) => a === 'x' ? passable(ia, ib, e) : passable(ib, ia, e);
   if (Math.abs(off) > 1e-3) {
     let tgt = cb;
@@ -161,13 +213,38 @@ function stepAxis(e, a, b, d) {
   const n = e[a] + d * s;
   e[a] = d * (n - ca) > 0 && !open(ca + d, cb) ? ca : n;
 }
-function move(e, dx, dy) { e.dir = [dx, dy]; e.moving = true; if (dx) stepAxis(e, 'x', 'y', dx); else stepAxis(e, 'y', 'x', dy); }
+function move(e, dx, dy) {
+  if (e.curse) { dx = -dx; dy = -dy; }
+  e.dir = [dx, dy]; e.moving = true;
+  const ox = e.x, oy = e.y;
+  if (dx) stepAxis(e, 'x', 'y', dx); else stepAxis(e, 'y', 'x', dy);
+  if (e.shoe && !e.trap && e.x === ox && e.y === oy) { // 막혔는데 앞이 풍선이면 찬다
+    const [c, r] = cellOf(e), b = bombAt(c + dx, r + dy);
+    if (b && !b.fly && !b.slide && !b.pass.has(e)) { b.slide = [dx, dy]; b.slideT = 0; sfx.kick(); }
+  }
+}
 function placeBomb(e) {
   const [c, r] = cellOf(e);
-  if (e.active >= e.max || bombAt(c, r)) return false;
+  if (e.trap || e.active >= e.max || bombAt(c, r)) return false;
   const pass = new Set(ents.filter(o => live(o) && cellOf(o)[0] === c && cellOf(o)[1] === r));
-  bombs.push({ c, r, timer: FUSE, range: e.range, owner: e, pass });
+  bombs.push({ c, r, timer: FUSE, range: e.range, owner: e, pass, slide: null, fly: null });
   e.active++; sfx.place(); return true;
+}
+function throwBomb(e) {
+  if (!e.glove || e.trap) return;
+  const [c, r] = cellOf(e), [dx, dy] = e.dir, b = bombAt(c, r) || bombAt(c + dx, r + dy);
+  if (!b || b.fly) return;
+  let k = 3, tc, tr;
+  for (; k < 15; k++) { tc = b.c + dx * k; tr = b.r + dy * k; if (!inside(tc, tr)) return; if (grid[tr][tc] === EMPTY && !bombAt(tc, tr)) break; }
+  if (k >= 15) return;
+  b.fly = { fc: b.c, fr: b.r, t: 16 }; b.c = tc; b.r = tr; b.slide = null;
+  b.pass = new Set(ents.filter(o => live(o) && cellOf(o)[0] === tc && cellOf(o)[1] === tr));
+  b.timer = Math.max(b.timer, 30);
+  sfx.kick();
+}
+function useNeedle(e) {
+  if (!e.trap || e.needles <= 0) return;
+  e.needles--; e.trap = 0; e.trapT = 0; e.inv = 40; sfx.needle();
 }
 function blastCells(c, r, range) {
   const out = [[c, r]];
@@ -192,7 +269,26 @@ function explode(b) {
   }
   sfx.pop();
 }
-function killEnt(e) { if (live(e)) { e.dying = DYING; sfx.die(); } }
+// 물줄기에 맞으면 바로 죽지 않고 물방울에 갇힌다. 탈것이 있으면 탈것만 잃는다
+function hitEnt(e) {
+  if (!free(e) || e.inv > 0) return;
+  if (e.mount) { e.mount = false; e.inv = 60; sfx.lose(); return; }
+  e.trap = TRAP; e.trapT = 0; e.curse = 0; e.target = null; sfx.trap();
+}
+function killEnt(e) { if (live(e)) { e.trap = 0; e.dying = DYING; sfx.die(); } }
+function pickup(e, type) {
+  const C = CHARS[e.type];
+  if (type === 'range') e.range = Math.min(C.mx[1], e.range + 1);
+  if (type === 'count') e.max = Math.min(C.mx[0], e.max + 1);
+  if (type === 'speed') { e.slv = Math.min(C.mx[2], e.slv + 1); e.speed = spd(e.slv); }
+  if (type === 'needle') e.needles = Math.min(3, e.needles + 1);
+  if (type === 'shoe') e.shoe = true;
+  if (type === 'glove') e.glove = true;
+  if (type === 'mount') e.mount = true;
+  if (type === 'devil') e.curse = CURSE;
+  if (type === 'maxrange') e.range = C.mx[1];
+  if (!e.ai) type === 'devil' ? sfx.lose() : sfx.item();
+}
 
 // ---- AI ----
 function dangerMap(extra) {
@@ -232,7 +328,7 @@ function findSafe(e, d) {
   return safe ? firstStep(prev, c, r, safe[0], safe[1]) || [c, r] : null;
 }
 function enemyInLine(e, c, r) {
-  return blastCells(c, r, e.range).some(([cc, rr]) => ents.some(o => o !== e && live(o) && cellOf(o)[0] === cc && cellOf(o)[1] === rr));
+  return blastCells(c, r, e.range).some(([cc, rr]) => ents.some(o => o !== e && free(o) && cellOf(o)[0] === cc && cellOf(o)[1] === rr));
 }
 function decide(e) {
   const D = DIFF[settings.diff], [c, r] = cellOf(e), d = dangerMap();
@@ -244,20 +340,25 @@ function decide(e) {
   }
   const { prev, order } = bfs(c, r, (cc, rr) => d[rr * COLS + cc] === Infinity);
   const near = ([cc, rr]) => DIRS.some(([dc, dr]) => inside(cc + dc, rr + dr) && grid[rr + dr][cc + dc] === BLOCK);
+  const trapped = ents.filter(o => o !== e && live(o) && o.trap).map(cellOf);
   let goal = null;
-  if (D.hunt) goal = order.find(([cc, rr], i) => i > 0 && enemyInLine(e, cc, rr));
-  goal = goal || order.find(([cc, rr]) => items[rr * COLS + cc]) || order.find((p, i) => i > 0 && (near(p) || (!D.hunt && settings.diff !== 'easy' && enemyInLine(e, p[0], p[1]))));
-  if (goal) { e.target = firstStep(prev, c, r, goal[0], goal[1]); e.think = D.think; return; }
+  if (D.rescue && trapped.length) goal = order.find(([cc, rr]) => trapped.some(([tc, tr]) => tc === cc && tr === rr));
+  if (!goal && D.hunt) goal = order.find(([cc, rr], i) => i > 0 && enemyInLine(e, cc, rr));
+  goal = goal || order.find(([cc, rr]) => items[rr * COLS + cc] && items[rr * COLS + cc].type !== 'devil') || order.find((p, i) => i > 0 && (near(p) || (!D.hunt && settings.diff !== 'easy' && enemyInLine(e, p[0], p[1]))));
+  if (goal) { e.target = firstStep(prev, c, r, goal[0], goal[1]) || goal; e.think = D.think; return; }
   const opts = DIRS.map(([dc, dr]) => [c + dc, r + dr]).filter(([cc, rr]) => passable(cc, rr, e) && d[rr * COLS + cc] === Infinity);
   e.target = opts.length ? opts[Math.random() * opts.length | 0] : null;
   e.think = 20 + D.think;
 }
 function aiStep(e) {
+  if (e.trap) { if (e.needles > 0 && ++e.trapT > DIFF[settings.diff].needle) useNeedle(e); return; }
   if (e.target) {
     const [tc, tr] = e.target, dx = tc - e.x, dy = tr - e.y;
     if (Math.abs(dx) <= e.speed && Math.abs(dy) <= e.speed) { e.x = tc; e.y = tr; e.target = null; return; }
     const px = e.x, py = e.y;
-    if (Math.abs(dx) > Math.abs(dy)) move(e, Math.sign(dx), 0); else move(e, 0, Math.sign(dy));
+    // move() 가 저주 상태에서 방향을 뒤집으므로 미리 한 번 뒤집어 둔다. 가끔은 그대로 둬서 헤매게 한다
+    const flip = e.curse && Math.random() < 0.7 ? -1 : 1;
+    if (Math.abs(dx) > Math.abs(dy)) move(e, Math.sign(dx) * flip, 0); else move(e, 0, Math.sign(dy) * flip);
     if (e.x === px && e.y === py) e.target = null;
     return;
   }
@@ -274,24 +375,32 @@ function update() {
     e.moving = false;
     if (!e.alive) continue;
     if (e.dying) { if (--e.dying === 0) e.alive = false; continue; }
+    if (e.inv > 0) e.inv--;
+    if (e.curse > 0) e.curse--;
+    if (e.trap && --e.trap === 0) { killEnt(e); continue; }
     if (e.ai) aiStep(e);
     else {
       if (keys.ArrowLeft) move(e, -1, 0); else if (keys.ArrowRight) move(e, 1, 0);
       else if (keys.ArrowUp) move(e, 0, -1); else if (keys.ArrowDown) move(e, 0, 1);
     }
     const [c, r] = cellOf(e), k = r * COLS + c, it = items[k];
-    if (it && it.born <= tick) {
-      if (it.type === 'range') e.range = Math.min(8, e.range + 1);
-      if (it.type === 'count') e.max = Math.min(6, e.max + 1);
-      if (it.type === 'speed') e.speed = Math.min(0.11, e.speed + 0.01);
-      delete items[k];
-      if (!e.ai) sfx.item();
+    if (it && it.born <= tick && !e.trap) { pickup(e, it.type); delete items[k]; }
+  }
+  // 갇힌 상대에게 닿으면 물방울이 터진다
+  for (const e of ents) if (live(e) && e.trap)
+    if (ents.some(o => o !== e && free(o) && Math.hypot(o.x - e.x, o.y - e.y) < 0.7)) killEnt(e);
+  for (const b of bombs) {
+    for (const e of b.pass) { const [c, r] = cellOf(e); if (c !== b.c || r !== b.r) b.pass.delete(e); }
+    if (b.fly && --b.fly.t <= 0) b.fly = null;
+    if (b.slide && ++b.slideT % 3 === 0) {
+      const nc = b.c + b.slide[0], nr = b.r + b.slide[1];
+      if (inside(nc, nr) && grid[nr][nc] === EMPTY && !bombAt(nc, nr) && !ents.some(o => live(o) && cellOf(o)[0] === nc && cellOf(o)[1] === nr)) { b.c = nc; b.r = nr; }
+      else b.slide = null;
     }
   }
-  for (const b of bombs) for (const e of b.pass) { const [c, r] = cellOf(e); if (c !== b.c || r !== b.r) b.pass.delete(e); }
-  for (const b of [...bombs]) if (bombs.includes(b) && --b.timer <= 0) explode(b);
+  for (const b of [...bombs]) if (bombs.includes(b) && !b.fly && --b.timer <= 0) explode(b);
   for (const k in flames) {
-    for (const e of ents) if (live(e)) { const [c, r] = cellOf(e); if (r * COLS + c === +k) killEnt(e); }
+    for (const e of ents) if (live(e)) { const [c, r] = cellOf(e); if (r * COLS + c === +k) hitEnt(e); }
     if (--flames[k].life <= 0) delete flames[k];
   }
   if (+settings.timer > 0 && !endTimer) { timeLeft--; if (timeLeft > 0 && timeLeft <= 600 && timeLeft % 60 === 0) sfx.tick(); }
@@ -307,8 +416,8 @@ function finishRound() {
   if (champ >= 0) {
     state = 'over';
     if (champ === 0) sfx.win();
-    $('rtitle').textContent = champ === 0 ? '승리!' : `${NAMES[champ]} 승리`;
-    $('rscore').textContent = ents.map((e, i) => `${NAMES[i]} ${wins[i]}`).join(' · ');
+    $('rtitle').textContent = champ === 0 ? '승리!' : `${ents[champ].name} 승리`;
+    $('rscore').textContent = ents.map((e, i) => `${e.name} ${wins[i]}`).join(' · ');
     setTimeout(() => show('result'), 600);
     return;
   }
@@ -317,7 +426,6 @@ function finishRound() {
   banner = { text: why, t: 120, next: true };
 }
 
-// ---- 사운드 ----
 let ac = null, master = null;
 function audio() {
   if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.connect(ac.destination); }
@@ -343,6 +451,10 @@ const sfx = {
   pop: () => { noise(0.35, 0.5, 1200); tone(900, 200, 0.2, 'sine', 0.08); },
   item: () => [660, 880, 1320].forEach((f, i) => setTimeout(() => tone(f, f, 0.08, 'triangle', 0.12), i * 60)),
   die: () => tone(600, 80, 0.5, 'sawtooth', 0.1),
+  trap: () => { tone(400, 900, 0.25, 'sine', 0.12); tone(600, 300, 0.3, 'triangle', 0.06); },
+  needle: () => [900, 1400].forEach((f, i) => setTimeout(() => tone(f, f * 1.2, 0.07, 'square', 0.08), i * 70)),
+  kick: () => tone(220, 120, 0.1, 'square', 0.12),
+  lose: () => tone(500, 200, 0.25, 'triangle', 0.12),
   tick: () => tone(900, 900, 0.05, 'square', 0.05),
   win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, f, 0.18, 'triangle', 0.15), i * 130)),
 };
@@ -371,7 +483,12 @@ function drawBoard() {
   for (let r = 0; r <= ROWS; r++) { ctx.beginPath(); ctx.moveTo(OX, py(r) + 0.5); ctx.lineTo(OX + BW, py(r) + 0.5); ctx.stroke(); }
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
     const x = px(c), y = py(r), v = grid[r][c];
-    if (v === WALL) {
+    if (water.has(r * COLS + c)) {
+      ctx.fillStyle = '#9cc3d1'; ctx.fillRect(x, y, T, T);
+      ctx.strokeStyle = '#ffffffaa'; ctx.lineWidth = 1.5; ctx.beginPath();
+      for (const wy of [12, 26]) { ctx.moveTo(x + 6, y + wy + Math.sin(tick * 0.08 + r) * 2); ctx.quadraticCurveTo(x + 20, y + wy - 4, x + 34, y + wy + Math.sin(tick * 0.08 + r) * 2); }
+      ctx.stroke();
+    } else if (v === WALL) {
       ctx.beginPath(); ctx.roundRect(x + 2, y + 2, T - 4, T - 4, [7, 10, 8, 9]); sk(map.wall, 1.8);
       ctx.beginPath(); ctx.roundRect(x + 7, y + 6, T - 14, T - 18, 5); ctx.fillStyle = '#ffffff40'; ctx.fill();
     } else if (v === BLOCK) {
@@ -384,15 +501,17 @@ function drawBoard() {
 }
 function drawItem(c, r, type) {
   const x = px(c) + T / 2, y = py(r) + T / 2 + Math.sin(tick * 0.1 + c) * 2;
-  const col = { range: '#8fc0d8', count: '#f2b8d2', speed: '#f2d58a' }[type];
+  const [label, col] = ITEM_INFO[type];
   ctx.beginPath(); ctx.ellipse(x, py(r) + T - 6, 10, 3, 0, 0, 7); ctx.fillStyle = '#4a3b2c33'; ctx.fill();
-  ctx.beginPath(); ctx.roundRect(x - 13, y - 13, 26, 26, [7, 10, 8, 9]); sk(col, 1.6);
-  txt({ range: '↔', count: '+1', speed: '»' }[type], x, y + 6, 19, INK, 'center');
+  ctx.beginPath(); ctx.roundRect(x - 14, y - 13, 28, 26, [7, 10, 8, 9]); sk(col, 1.6);
+  txt(label, x, y + (label.length > 2 || /[가-힣]/.test(label) ? 4 : 6), label.length > 2 || /[가-힣]/.test(label) ? 12 : 19, type === 'devil' ? '#fff' : INK, 'center');
 }
 function drawBomb(b) {
-  const x = px(b.c) + T / 2, y = py(b.r) + T / 2 + 2, k = 1 - b.timer / FUSE;
+  let cx = b.c, cy = b.r, lift = 0;
+  if (b.fly) { const k = 1 - b.fly.t / 16; cx = b.fly.fc + (b.c - b.fly.fc) * k; cy = b.fly.fr + (b.r - b.fly.fr) * k; lift = Math.sin(k * Math.PI) * 40; }
+  const x = px(cx) + T / 2, y = py(cy) + T / 2 + 2 - lift, k = 1 - b.timer / FUSE;
   const s = 1 + Math.sin(tick * (0.2 + k * 0.6)) * (0.05 + k * 0.08);
-  ctx.beginPath(); ctx.ellipse(x, y + 13, 11, 3.5, 0, 0, 7); ctx.fillStyle = '#4a3b2c33'; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x, y + 13 + lift, 11, 3.5, 0, 0, 7); ctx.fillStyle = '#4a3b2c33'; ctx.fill();
   ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
   ctx.beginPath(); ctx.moveTo(0, -14); ctx.bezierCurveTo(16, -14, 15, 12, 0, 12); ctx.bezierCurveTo(-15, 12, -16, -14, 0, -14); sk('#8fc0d8', 1.8);
   ctx.beginPath(); ctx.moveTo(-4, -14); ctx.lineTo(0, -19); ctx.lineTo(4, -14); ctx.closePath(); sk(b.owner.col, 1.4);
@@ -414,7 +533,7 @@ function drawFlames() {
     ctx.globalAlpha = 1;
   }
 }
-function drawChar(x, y, col, dir, moving, i, scale = 1, dying = 0) {
+function drawChar(x, y, col, dir, moving, type, scale = 1, dying = 0) {
   const bob = moving ? Math.abs(Math.sin(tick * 0.3)) * 3 : 0;
   ctx.save(); ctx.translate(x, y - bob); ctx.scale(scale, scale);
   if (dying) { const k = dying / DYING; ctx.globalAlpha = k; ctx.rotate((1 - k) * 6); ctx.scale(k, k); }
@@ -422,13 +541,29 @@ function drawChar(x, y, col, dir, moving, i, scale = 1, dying = 0) {
   ctx.beginPath(); ctx.roundRect(-9, 3, 18, 13, 6); sk(col, 1.8);
   ctx.beginPath(); ctx.arc(0, -4, 14, 0, 7); sk('#fbe9d6', 1.8);
   ctx.beginPath(); ctx.arc(0, -7, 14.5, Math.PI * 1.05, Math.PI * 1.95); ctx.lineTo(15, -5); ctx.lineTo(-15, -5); ctx.closePath(); sk(col, 1.8);
-  if (i === 1) { ctx.beginPath(); ctx.arc(0, -21, 4, 0, 7); sk('#fff', 1.3); }
-  if (i === 2) { ctx.beginPath(); ctx.moveTo(-4, -20); ctx.lineTo(0, -28); ctx.lineTo(4, -20); ctx.closePath(); sk(col, 1.3); }
-  if (i === 3) { ctx.beginPath(); ctx.ellipse(-12, -14, 4, 6, -0.5, 0, 7); ctx.ellipse(12, -14, 4, 6, 0.5, 0, 7); sk(col, 1.3); }
+  if (type === 1) { for (const [ax, ay] of [[-8, -18], [0, -22], [8, -18]]) { ctx.beginPath(); ctx.moveTo(ax - 3, ay + 3); ctx.lineTo(ax, ay - 5); ctx.lineTo(ax + 3, ay + 3); ctx.closePath(); sk(col, 1.2); } }
+  if (type === 2) { ctx.beginPath(); ctx.moveTo(10, -14); ctx.quadraticCurveTo(24, -18, 22, -6); ctx.quadraticCurveTo(18, -12, 12, -9); ctx.closePath(); sk('#fff', 1.2); }
+  if (type === 3) { ctx.beginPath(); ctx.ellipse(-12, -14, 4, 6, -0.5, 0, 7); ctx.ellipse(12, -14, 4, 6, 0.5, 0, 7); sk(col, 1.3); }
+  if (type === 4) { ctx.beginPath(); ctx.arc(-5, -21, 4, 0, 7); ctx.arc(1, -23, 5, 0, 7); ctx.arc(7, -20, 4, 0, 7); sk('#fff', 1.2); }
+  if (type === 0) { ctx.beginPath(); ctx.arc(0, -21, 4, 0, 7); sk('#fff', 1.3); }
   const [dx, dy] = dir;
   for (const ex of [-5, 5]) { ctx.beginPath(); ctx.ellipse(ex + dx * 2.5, -1 + dy * 2, 2.4, 3.2, 0, 0, 7); ctx.fillStyle = INK; ctx.fill(); }
   ctx.beginPath(); ctx.arc(-9, 3, 2.4, 0, 7); ctx.arc(9, 3, 2.4, 0, 7); ctx.fillStyle = '#f2b8a299'; ctx.fill();
   ctx.restore();
+}
+function drawEnt(e) {
+  const x = px(e.x) + T / 2, y = py(e.y) + T / 2;
+  if (e.inv > 0 && !e.dying && tick % 8 < 4) return;
+  if (e.mount && !e.dying) { ctx.beginPath(); ctx.arc(x - 10, y + 16, 7, 0, 7); ctx.arc(x, y + 18, 8, 0, 7); ctx.arc(x + 10, y + 16, 7, 0, 7); sk('#ffffff', 1.4); }
+  drawChar(x, y, e.col, e.dir, e.moving, e.type, 1, e.dying);
+  if (e.trap) {
+    const k = e.trap / TRAP, wob = Math.sin(tick * 0.2) * 1.5;
+    ctx.globalAlpha = 0.55; ctx.beginPath(); ctx.ellipse(x, y - 2, 23 + wob, 23 - wob, 0, 0, 7); sk('#b8dcea', 2); ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.ellipse(x - 9, y - 12, 4, 6, -0.6, 0, 7); ctx.fillStyle = '#ffffffcc'; ctx.fill();
+    ctx.strokeStyle = '#c8553d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y - 2, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); ctx.stroke();
+  }
+  if (e.curse && !e.dying) txt('↺', x, y - 26, 18, '#c8553d', 'center');
+  if (!e.ai && !e.dying) txt('나', x, py(e.y) - (e.curse ? 22 : 8), 16, '#3f6fae', 'center');
 }
 function drawTop() {
   ctx.fillStyle = PAPER; ctx.fillRect(0, 0, BW, OY);
@@ -443,36 +578,48 @@ function drawSide() {
   ctx.fillStyle = paperPat; ctx.globalAlpha = 0.06; ctx.fillRect(x0, 0, SIDE, H); ctx.globalAlpha = 1;
   ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x0 + 1, 0); ctx.lineTo(x0 + 1, H); ctx.stroke();
   // 남은 시간
-  ctx.beginPath(); ctx.roundRect(x0 + 16, 14, SIDE - 32, 70, [10, 16, 11, 14]); sk(timeLeft > 0 && timeLeft <= 600 ? '#f2b8a2' : '#efe4c8', 1.8);
-  txt('남은 시간', x0 + SIDE / 2, 38, 18, INK, 'center');
+  ctx.beginPath(); ctx.roundRect(x0 + 16, 12, SIDE - 32, 64, [10, 16, 11, 14]); sk(timeLeft > 0 && timeLeft <= 600 ? '#f2b8a2' : '#efe4c8', 1.8);
+  txt('남은 시간', x0 + SIDE / 2, 34, 17, INK, 'center');
   const s = Math.max(0, Math.ceil(timeLeft / 60));
-  txt(+settings.timer > 0 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '∞', x0 + SIDE / 2, 72, 34, INK, 'center');
+  txt(+settings.timer > 0 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '∞', x0 + SIDE / 2, 66, 30, INK, 'center');
   // 플레이어 카드
   const need = Math.ceil(+settings.rounds / 2);
   ents.forEach((e, i) => {
-    const y = 100 + i * 96;
+    const y = 88 + i * 104, C = CHARS[e.type];
     ctx.globalAlpha = e.alive ? 1 : 0.45;
-    ctx.beginPath(); ctx.roundRect(x0 + 16, y, SIDE - 32, 86, [9, 14, 10, 12]); sk(i === 0 ? '#d9e6f5' : PAPER, 1.6);
-    drawChar(x0 + 46, y + 42, e.col, [0, 1], false, i, 1.05);
-    txt(e.name, x0 + 74, y + 26, 20);
-    txt(`풍선 ${e.max} · 줄기 ${e.range}`, x0 + 74, y + 48, 16, '#4a3b2ccc');
-    txt(`속도 ${Math.round((e.speed - 0.05) * 100) + 1}`, x0 + 74, y + 68, 16, '#4a3b2ccc');
-    for (let k = 0; k < need; k++) txt(k < wins[i] ? '★' : '☆', x0 + SIDE - 40 - k * 16, y + 26, 16, '#c8553d', 'right');
-    if (!e.alive) txt('탈락', x0 + SIDE - 30, y + 66, 22, '#c8553d', 'right');
+    ctx.beginPath(); ctx.roundRect(x0 + 12, y, SIDE - 24, 98, [9, 14, 10, 12]); sk(i === 0 ? '#d9e6f5' : PAPER, 1.6);
+    drawChar(x0 + 38, y + 40, e.col, [0, 1], false, e.type, 1.0);
+    txt(e.name, x0 + 64, y + 22, 19);
+    txt(`${wins[i]}/${need}승`, x0 + SIDE - 20, y + 20, 13, '#4a3b2caa', 'right');
+    for (let k = 0; k < need; k++) txt(k < wins[i] ? '★' : '☆', x0 + SIDE - 20 - (need - 1 - k) * 15, y + 38, 15, '#c8553d', 'right');
+    txt(`풍선 ${e.max}/${C.mx[0]} · 줄기 ${e.range}/${C.mx[1]}`, x0 + 64, y + 44, 14, '#4a3b2ccc');
+    txt(`속도 ${e.slv}/${C.mx[2]}`, x0 + 64, y + 62, 14, '#4a3b2ccc');
+    const held = [];
+    if (e.needles) held.push(`바늘${e.needles}`);
+    if (e.shoe) held.push('신발');
+    if (e.glove) held.push('장갑');
+    if (e.mount) held.push('구름');
+    if (e.curse) held.push(`악마 ${Math.ceil(e.curse / 60)}`);
+    let hx = x0 + 22;
+    for (const h of held) {
+      ctx.font = `700 13px ${FONT}`; const w = ctx.measureText(h).width + 10;
+      ctx.beginPath(); ctx.roundRect(hx, y + 72, w, 18, 6); sk(h.startsWith('악마') ? '#f2b8a2' : '#efe4c8', 1.1);
+      txt(h, hx + 5, y + 86, 13); hx += w + 4;
+    }
+    if (!e.alive) txt('탈락', x0 + SIDE - 22, y + 64, 22, '#c8553d', 'right');
+    else if (e.trap) txt('갇힘!', x0 + SIDE - 22, y + 64, 20, '#3f8fb0', 'right');
     ctx.globalAlpha = 1;
   });
-  txt('Esc 메뉴', x0 + SIDE / 2, H - 16, 16, '#4a3b2c99', 'center');
+  txt('Esc 메뉴', x0 + SIDE / 2, H - 10, 15, '#4a3b2c99', 'center');
 }
 function draw() {
   if (!grid) { ctx.fillStyle = '#efe6d2'; ctx.fillRect(0, 0, W, H); return; }
   drawBoard();
   for (const k in items) if (items[k].born <= tick) drawItem(k % COLS, k / COLS | 0, items[k].type);
-  for (const b of bombs) drawBomb(b);
+  for (const b of bombs) if (!b.fly) drawBomb(b);
   drawFlames();
-  for (const e of [...ents].sort((a, b) => a.y - b.y)) if (e.alive) {
-    drawChar(px(e.x) + T / 2, py(e.y) + T / 2, e.col, e.dir, e.moving, e.i, 1, e.dying);
-    if (!e.ai && !e.dying) txt('나', px(e.x) + T / 2, py(e.y) - 8, 16, '#3f6fae', 'center');
-  }
+  for (const e of [...ents].sort((a, b) => a.y - b.y)) if (e.alive) drawEnt(e);
+  for (const b of bombs) if (b.fly) drawBomb(b);
   ctx.fillStyle = paperPat; ctx.globalAlpha = 0.05; ctx.fillRect(0, OY, BW, BH); ctx.globalAlpha = 1;
   drawTop();
   drawSide();
@@ -498,9 +645,25 @@ function buildSettings() {
   const vol = $('vol'); vol.value = settings.vol; $('volv').textContent = settings.vol;
   vol.oninput = () => { settings.vol = +vol.value; $('volv').textContent = vol.value; saveSettings(); if (ac) master.gain.value = settings.vol / 100; };
 }
+function buildSelect() {
+  const bar = (v, m, top) => `<span class="bar"><i style="width:${v / top * 100}%"></i><u style="width:${(m - v) / top * 100}%"></u></span>`;
+  $('chars').innerHTML = CHARS.map((C, k) => `<div class="char${k === myChar ? ' on' : ''}" data-k="${k}"><canvas width="160" height="120"></canvas><h3>${C.name}</h3><p>${C.desc}</p>
+    <div class="st">풍선 ${bar(C.st[0], C.mx[0], 10)}</div><div class="st">줄기 ${bar(C.st[1], C.mx[1], 10)}</div><div class="st">속도 ${bar(C.st[2], C.mx[2], 10)}</div></div>`).join('');
+  for (const el of document.querySelectorAll('.char')) {
+    const c = el.querySelector('canvas').getContext('2d'), k = +el.dataset.k;
+    c.translate(80, 66); c.scale(2.2, 2.2);
+    drawCharOn(c, k);
+    el.onclick = () => { myChar = k; for (const o of document.querySelectorAll('.char')) o.classList.toggle('on', o === el); };
+  }
+}
+function drawCharOn(c, type) { // drawChar·sk 는 전역 ctx 에 그리므로 잠시 바꿔 끼운다
+  const orig = ctx; ctx = c;
+  try { drawChar(0, 0, COLORS[0], [0, 1], false, type, 1); } finally { ctx = orig; }
+}
 document.addEventListener('click', e => {
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
   audio();
+  if (act === 'pick') { buildSelect(); show('select'); }
   if (act === 'start') { show(null); newMatch(); }
   if (act === 'settings') show('settings');
   if (act === 'back') { grid = null; show('menu'); }
@@ -510,7 +673,11 @@ addEventListener('keydown', e => {
   audio();
   keys[e.code] = true;
   if (e.code === 'Escape') { grid = null; show('menu'); return; }
-  if (state === 'play' && e.code === 'Space' && !e.repeat && live(ents[0])) placeBomb(ents[0]);
+  const me = ents && ents[0];
+  if (state !== 'play' || !me || !live(me) || e.repeat) return;
+  if (e.code === 'Space') placeBomb(me);
+  if (e.code === 'KeyZ') useNeedle(me);
+  if (e.code === 'KeyX') throwBomb(me);
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 
